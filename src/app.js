@@ -85,7 +85,7 @@ function pickEncoding(req) {
   return takes('br') ? 'br' : takes('gzip') ? 'gzip' : null;
 }
 
-function createApp(config, { log = (...a) => console.log(new Date().toISOString(), ...a), fetchFn } = {}) {
+function createApp(config, { log = (...a) => console.log(new Date().toISOString(), ...a), fetchFn, sendMail } = {}) {
   const db = openDb(config.dataDir, log);
   // kept (see prune), encrypted with the key in AUDIT_KEY_FILE; the school can see it if needed (src/audit.js)
   const auditLog = openAudit(config.dataDir, log, { key: loadAuditKey(config.auditKeyFile, config.dataDir, log) });
@@ -649,6 +649,8 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   push = require('./push')(shared);
   features.push(push);
   features.push(require('./shares')(shared, { plans: plansFeature, groups: groupsFeature, calendarFeed }));
+  const mail = require('./mail')(shared, { version: APP_VERSION, send: sendMail });
+  features.push(mail);
   for (const f of features) if (f.upgrade) f.upgrade();
 
   // What the host checks: fine while the server answers and its data is being saved.
@@ -1534,6 +1536,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   let reminderTimer = null;
   const runReminders = () => push.runReminders().catch((e) => log(`Reminders failed: ${e.message}`));
   const saveSeen = () => { if (seenDirty) { seenDirty = false; db.save(); } };
+  const runAlerts = () => mail.check().catch((e) => log(`Alert email check failed: ${e.message}`));
 
   function listen() {
     return new Promise((resolve, reject) => {
@@ -1543,10 +1546,11 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
         maintain();
         timer = setInterval(maintain, 6 * 3600e3);
         timer.unref();
-        reminderTimer = setInterval(() => { runReminders(); saveSeen(); }, 5 * 60e3);
+        reminderTimer = setInterval(() => { runReminders(); saveSeen(); runAlerts(); }, 5 * 60e3);
         reminderTimer.unref();
         schoolCals.start();
         integrations.start();
+        mail.announceVersion().then(runAlerts, (e) => log(`Alert email failed: ${e.message}`));
         resolve(server.address().port);
       });
     });
@@ -1569,7 +1573,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     });
   }
 
-  return { server, listen, close, config, state, db, google: !!google, runReminders: () => push.runReminders(), runMaintenance: maintain, syncCalendars: () => integrations.syncAll(), pruneAudit, flush: () => db.flush() };
+  return { server, listen, close, config, state, db, google: !!google, runReminders: () => push.runReminders(), runMaintenance: maintain, runAlerts: () => mail.check(), announceVersion: () => mail.announceVersion(), syncCalendars: () => integrations.syncAll(), pruneAudit, flush: () => db.flush() };
 }
 
 module.exports = { createApp, readVersion };

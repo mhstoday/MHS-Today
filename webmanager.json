@@ -68,6 +68,31 @@
     {
       "name": "ADMIN_HOST",
       "description": "Optional. The admin panel's own host name (like admin.example.org) pointing at this app. When set, the Admin page only works there, with a separate 12-hour admins-only sign-in; add https://ADMIN_HOST/auth/google/callback to the Google client."
+    },
+    {
+      "name": "SMTP_HOST",
+      "description": "Optional. An SMTP relay for email alerts to the owners, e.g. smtp.gmail.com. When set, the owners get an email when something new is waiting on the Admin page (teacher sign-ups, groups and photos to approve, reports, feedback, tool ideas) and when a new release starts. An alert only counts what is waiting and links to the Admin page; it never names anyone or quotes what they wrote. Empty: no email is sent."
+    },
+    {
+      "name": "SMTP_PORT",
+      "description": "Optional. The relay's port: 587 (STARTTLS, the default) or 465 (TLS from the start)."
+    },
+    {
+      "name": "SMTP_USER",
+      "description": "Optional. The relay sign-in, e.g. the Gmail address that sends the alerts."
+    },
+    {
+      "name": "SMTP_PASS",
+      "description": "Optional. The relay password. For Gmail, an app password (Google account, Security, App passwords), not the account password.",
+      "secret": true
+    },
+    {
+      "name": "SMTP_FROM",
+      "description": "Optional. Who the alerts come from, e.g. MHS Today <alerts@example.com>. Default: SMTP_USER. Gmail only sends as the signed-in address or one added to it."
+    },
+    {
+      "name": "ALERT_EMAILS",
+      "description": "Optional. Comma-separated addresses that get the alert emails. Default: ADMIN_EMAILS."
     }
   ]
 }

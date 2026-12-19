@@ -17,7 +17,7 @@ function freePort() {
 }
 
 // Starts the real app on a free port with a temp data dir, wired to the mock Google.
-async function startApp({ mock, env = {}, tweak, fetchFn } = {}) {
+async function startApp({ mock, env = {}, tweak, fetchFn, sendMail } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mhs-test-'));
   const logs = [];
   let port, config, app;
@@ -34,7 +34,7 @@ async function startApp({ mock, env = {}, tweak, fetchFn } = {}) {
     });
     if (mock) mock.configure(config);
     if (tweak) tweak(config);
-    app = createApp(config, { log: (...a) => logs.push(a.join(' ')), fetchFn });
+    app = createApp(config, { log: (...a) => logs.push(a.join(' ')), fetchFn, sendMail });
     try {
       await app.listen();
       break;
