@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.1.0](https://github.com/mhstoday/MHS-Today/compare/v3.0.2...v3.1.0) (2026-12-19)
+
+
+### Features
+
+* email the owners when something is waiting on the admin page ([26ebe95](https://github.com/mhstoday/MHS-Today/commit/26ebe95068f2338f44a431ab44c1813d363d33c4))
+* email the owners when something is waiting on the admin page ([877346e](https://github.com/mhstoday/MHS-Today/commit/877346ea230af5f14b1094ac8c62fdc4403b6f40))
+
 ## [3.0.2](https://github.com/mhstoday/MHS-Today/compare/v3.0.1...v3.0.2) (2026-12-19)
 
 
