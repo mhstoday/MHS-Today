@@ -24,8 +24,34 @@ function loadConfig(env = process.env) {
   }
   if (adminHost && adminHost === url.host.toLowerCase()) throw new Error('ADMIN_HOST must be a different host from PUBLIC_URL');
 
+  // Email alerts for the owners (src/mail.js): off unless SMTP_HOST is set. Sent through a relay such as
+  // smtp.gmail.com (port 465 or 587) with SMTP_USER and an app password in SMTP_PASS.
+  let smtp = null;
+  const smtpHost = String(env.SMTP_HOST || '').trim().toLowerCase();
+  if (smtpHost) {
+    if (!/^[a-z0-9.-]+$/.test(smtpHost)) throw new Error(`SMTP_HOST must be a host name like smtp.gmail.com: ${env.SMTP_HOST}`);
+    const smtpPort = String(env.SMTP_PORT || '').trim() ? Number(env.SMTP_PORT) : 587;
+    if (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535) throw new Error(`SMTP_PORT is not a port number: ${env.SMTP_PORT}`);
+    const user = String(env.SMTP_USER || '').trim();
+    const from = String(env.SMTP_FROM || user).trim();
+    const m = /^(?:(.*?)\s*<([^<>\s]+@[^<>\s]+)>|([^<>\s]+@[^<>\s]+))$/.exec(from);
+    if (!m) throw new Error('SMTP_FROM (or SMTP_USER) must be an email address, like MHS Today <you@example.com>');
+    // Plain SMTP (no TLS) only to this machine, for tests and a local relay.
+    const local = ['127.0.0.1', 'localhost', '::1'].includes(smtpHost);
+    smtp = {
+      host: smtpHost, port: smtpPort, implicitTls: smtpPort === 465,
+      tls: !(local && env.SMTP_TLS === 'off'),
+      user, pass: String(env.SMTP_PASS || '').replace(/\s+/g, ''), // Google shows app passwords in groups of four
+      fromName: (m[1] || 'MHS Today').replace(/["\r\n]/g, '').trim(), fromAddress: m[2] || m[3],
+      helo: url.hostname
+    };
+  }
+
   return {
     port,
+    smtp,
+    // Who gets the alert emails (ALERT_EMAILS; default: the owners in ADMIN_EMAILS).
+    alertEmails: new Set(list(env.ALERT_EMAILS)),
     adminHost,
     adminUrl: adminHost ? `${url.protocol}//${adminHost}` : '',
     host: env.HOST || '0.0.0.0',

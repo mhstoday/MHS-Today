@@ -86,6 +86,12 @@ This repo is a WebManager **app** (`Dockerfile` + `webmanager.json`), so [app ho
    | `AUDIT_KEEP_DELETED_DAYS` | no | Audit log entries about a deleted account are removed this many days after they happened. Default `365`; `0` keeps everything. |
    | `AUDIT_KEY_FILE` | no | A file outside the data folder holding the audit log's encryption key (64 hex characters; made there if it doesn't exist and the folder is writable). When set, every audit line is encrypted and a plain log is converted on start. Keep an offline copy: the log can't be read without it. |
    | `ADMIN_HOST` | no | The admin panel's own host name, e.g. `admin.mhs.example.org`, pointed at the same app. When set, the Admin page and `/api/admin` only work there, with a separate 12-hour sign-in that only admins get (add `https://ADMIN_HOST/auth/google/callback` to the Google client too), so it can sit behind its own access check (Cloudflare Access, a VPN). |
+   | `SMTP_HOST` | no | An SMTP relay for email alerts to the owners, e.g. `smtp.gmail.com`. When set, the owners get an email when something new is waiting on the Admin page (teacher sign-ups, groups and photos to approve, reports, feedback, tool ideas) and when a new release starts. An alert only counts what is waiting and links to the Admin page; it never names anyone or quotes what they wrote. Empty: no email is sent. |
+   | `SMTP_PORT` | no | The relay's port: `587` (STARTTLS, the default) or `465` (TLS from the start). |
+   | `SMTP_USER` | no | The relay sign-in, e.g. the Gmail address that sends the alerts. |
+   | `SMTP_PASS` | no | The relay password. For Gmail, an app password (Google account → Security → App passwords), not the account password. |
+   | `SMTP_FROM` | no | Who the alerts come from, e.g. `MHS Today <alerts@example.com>`. Default: `SMTP_USER`. Gmail only sends as the signed-in address or one added to it. |
+   | `ALERT_EMAILS` | no | Comma-separated addresses that get the alert emails. Default: `ADMIN_EMAILS`. |
 
 4. **First sign-in**: open the site, sign in with an admin email, open **Admin**, and set the day letter ("this date is Day B"), the weekday pattern if some weekdays are always Advisory/Early Release, and your no-school dates. The day letter then advances by itself on every school day. The Admin page's **Overview** points out anything missing (and only then).
 
