@@ -15,7 +15,9 @@
     full: 'This site has reached its account limit.',
     archived: 'Your class has graduated, so your account was archived. Congratulations! If this is a mistake, ask an admin.',
     inactive: 'Your account was archived because nobody signed in to it for a year. Ask an admin to restore it.',
-    left: 'Your account was archived because you left the school. If this is a mistake, ask an admin.'
+    left: 'Your account was archived because you left the school. If this is a mistake, ask an admin.',
+    paused: 'Sign-in is paused right now: only MHS Today admins can sign in. Please try again later.',
+    locked: 'Sign-in to MHS Today is turned off right now. Please try again later.'
   };
 
   let me;
@@ -34,7 +36,9 @@
     for (const card of document.querySelectorAll('main .card')) if (!card.contains($('login-error'))) card.hidden = true;
     const box = $('login-error');
     box.hidden = false;
-    box.textContent = me.config.accessSignIn
+    box.textContent = me.config.signInMode === 'locked'
+      ? 'Sign-in to MHS Today is locked, for admins too. Only the site owner can unlock it, on the server.'
+      : me.config.accessSignIn
       ? 'This account can\'t open the MHS Today admin panel. It is only for MHS Today admins and the district staff they have added.'
       : 'The admin panel\'s sign-in (Cloudflare Access) has not been set up yet. Ask the site owner.';
     const hint = $('login-hint');
@@ -48,10 +52,14 @@
   const domains = me.config.allowedDomains;
   if (me.config.testers && me.config.signIn && domains.length) { $('tester-line').hidden = false; $('tester-link').href = '/auth/google?tester=1&next=' + encodeURIComponent(next); }
   if (domains.length) $('login-hint').textContent = `Use your school Google account (${domains.map((d) => '@' + d).join(' or ')}).`;
-  if (!me.config.signIn) {
+  if (!me.config.signIn || me.config.signInMode === 'locked') {
     $('login-setup').hidden = false;
+    if (me.config.signIn) { $('login-setup').textContent = MESSAGES.locked; $('tester-line').hidden = true; }
     button.removeAttribute('href');
     button.setAttribute('aria-disabled', 'true');
+  } else if (me.config.signInMode === 'admins') {
+    $('login-setup').hidden = false;
+    $('login-setup').textContent = 'Sign-in is paused right now: only MHS Today admins can sign in.';
   }
   const code = params.get('error');
   if (code) {

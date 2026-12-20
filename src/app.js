@@ -143,6 +143,41 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   const getUser = (id) => (typeof id === 'string' && hasOwn(state.users, id) ? state.users[id] : null);
   const userCount = () => Object.keys(state.users).length;
 
+  // ---------- the sign-in switches (admin panel → Overview → Sign-in) ----------
+  // Pause (mode 'admins'): only admins can sign in or stay signed in. Everyone else is signed out at once
+  // and can't sign in until an admin turns sign-in back on.
+  // Lock (lockdown): nobody can sign in or stay signed in, admins and the admin panel included. The site
+  // itself can't undo a lock: the owner does that on the server by creating the file UNLOCK_FILE
+  // ($DATA_DIR/unlock-sign-in). The app notices it within a few seconds and removes it, and sign-in then
+  // stays paused (admins only) until an admin turns it back on.
+  if (!isPlainObject(state.signIn)) state.signIn = {};
+  const UNLOCK_FILE = path.join(config.dataDir, 'unlock-sign-in');
+  const signInLocked = () => !!state.signIn.lockdown;
+  const signInPaused = () => state.signIn.mode === 'admins';
+  const signInMode = () => (signInLocked() ? 'locked' : signInPaused() ? 'admins' : 'open');
+  // May this person use the site right now (the main site, or the admin address)?
+  const mayUseSite = (u) => !!u && !signInLocked() && (!signInPaused() || isAdmin(u));
+  // Signs out everyone `keep` says no to; returns how many sessions ended.
+  function endSessions(keep) {
+    let n = 0;
+    for (const [h, s] of Object.entries(state.sessions)) if (!keep(getUser(s.userId))) { delete state.sessions[h]; n++; }
+    return n;
+  }
+  let unlockCheckedAt = 0;
+  function checkUnlockFile() {
+    const now = Date.now();
+    if (now - unlockCheckedAt < 3000) return;
+    unlockCheckedAt = now;
+    try { if (!fs.statSync(UNLOCK_FILE).isFile()) return; } catch { return; }
+    // act only on a file that could be removed, so it acts once
+    try { fs.rmSync(UNLOCK_FILE, { force: true }); } catch (e) { log(`Could not remove ${UNLOCK_FILE}: ${e.message}`); return; }
+    if (!signInLocked()) return;
+    Object.assign(state.signIn, { lockdown: null, mode: 'admins', changedAt: now, changedBy: 'the server (unlock file)' });
+    db.save();
+    log('Sign-in unlocked on the server: admins can sign in again; everyone else stays paused until an admin turns sign-in back on.');
+    audit('sign-in unlocked (on the server)', null, null);
+  }
+
   function clientIp(req) {
     const fwd = config.trustProxy ? req.headers['x-real-ip'] : null;
     return String(fwd || req.socket.remoteAddress || 'unknown').split(',')[0].trim().slice(0, 64);
@@ -195,7 +230,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
 
   // ---------- users, sessions ----------
   function currentUser(req) {
-    if (onAdminHost(req)) return req.mhsAdmin || null; // checked from the Access token (accessUser), once per request
+    if (onAdminHost(req)) return mayUseSite(req.mhsAdmin) ? req.mhsAdmin : null; // checked from the Access token (accessUser), once per request
     const token = parseCookies(req.headers.cookie)[SID];
     if (!token || token.length > 100) return null;
     const hash = sha256hex(token);
@@ -203,6 +238,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     if (!s || s.expires < Date.now()) return null;
     if (s.admin) return null; // (an old admin-address session, from before Access signed people in there)
     const user = getUser(s.userId);
+    if (user && !mayUseSite(user)) return null; // sign-in paused (admins only) or locked
     // when they last used the site (not just signed in: a session lasts weeks). Noted at most every
     // five minutes, and saved with the next write or by the five-minute timer below.
     if (user && Date.now() - (user.lastSeen || 0) > SEEN_EVERY) { user.lastSeen = Date.now(); seenDirty = true; }
@@ -247,6 +283,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   async function accessUser(req) {
     const token = req.headers['cf-access-jwt-assertion'];
     if (!access || typeof token !== 'string' || !token) return null;
+    if (signInLocked()) return null; // a lock closes the admin panel too
     let claims;
     try { claims = await access.verify(token); } catch (e) {
       if (!(e instanceof AccessError)) { log('Access token check failed:', (e && e.stack) || e); return null; }
@@ -650,7 +687,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   async function invoke(user, method, pathname, body = {}, via = 'Google Calendar') {
     const found = routes.find((r) => r.method === method && r.re.test(pathname));
     if (!found || found.auth !== 'user') throw new HttpError(404, 'Not found');
-    if (!user || getUser(user.id) !== user || user.archived) throw new HttpError(401, 'Sign in first');
+    if (!user || getUser(user.id) !== user || user.archived || !mayUseSite(user)) throw new HttpError(401, 'Sign in first');
     if (!agreedNow(user)) throw Object.assign(new HttpError(403, 'Please read and agree to the Privacy & Terms first'), { mustAgree: true });
     if (user.role === 'teacher' && STUDENT_ONLY.test(pathname)) throw new HttpError(403, 'That part of MHS Today is for students');
     const m = found.re.exec(pathname);
@@ -723,7 +760,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     user: user ? (user.district ? districtProfile(user) : profile(user)) : null,
     // adminUrl: the admin panel's own address (ADMIN_HOST), only there; adminLinks: whether this site shows
     // admins a way to the admin panel (not when it has its own address: the site keeps nothing of it)
-    config: { siteUrl: config.publicUrl, adminUrl: onAdminHost(req) ? config.adminUrl : '', adminHost: onAdminHost(req), accessSignIn: onAdminHost(req) && !!access, adminLinks: !config.adminHost || onAdminHost(req), signIn: !!google, testers: testerEmails().length > 0, allowedDomains: config.allowedDomains, eventPosting: config.eventPosting, tz: config.tz, assignments: tasks.enabled }
+    config: { siteUrl: config.publicUrl, adminUrl: onAdminHost(req) ? config.adminUrl : '', adminHost: onAdminHost(req), accessSignIn: onAdminHost(req) && !!access, adminLinks: !config.adminHost || onAdminHost(req), signIn: !!google, signInMode: signInMode(), testers: testerEmails().length > 0, allowedDomains: config.allowedDomains, eventPosting: config.eventPosting, tz: config.tz, assignments: tasks.enabled }
   }));
   route('PUT', '/api/me', { auth: 'user' }, ({ user, body }) => {
     const fields = cleanProfileFields(body);
@@ -965,6 +1002,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     adminSignIn: config.adminHost ? (access ? 'access' : 'none') : 'google',
     districtAdmins: config.districtAdmins.size, districtRole: config.districtRole,
     signIn: !!google,
+    signInSwitch: { mode: signInMode(), changedAt: state.signIn.changedAt || null, changedBy: state.signIn.changedBy || null, lockedAt: state.signIn.lockdown ? state.signIn.lockdown.at : null, unlockFile: UNLOCK_FILE },
     allowedDomains: config.allowedDomains,
     admins: config.adminEmails.size,
     eventPosting: config.eventPosting,
@@ -982,6 +1020,42 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     today: today(),
     secureCookies: config.secure
   }));
+  // The sign-in switches (see signInMode above). Any admin can pause sign-in, turn it back on, or lock it;
+  // nobody can unlock it from the site (district reviewers can't change anything: handleApi refuses them).
+  route('PUT', '/api/admin/sign-in', { auth: 'admin' }, ({ user, body }) => {
+    if (signInLocked()) throw new HttpError(409, 'Sign-in is locked. Only the site owner can unlock it, on the server.');
+    if (!['open', 'admins'].includes(body.mode)) throw bad('Choose open or admins');
+    const was = signInMode();
+    Object.assign(state.signIn, { mode: body.mode, changedAt: Date.now(), changedBy: user.name });
+    const signedOut = body.mode === 'admins' ? endSessions((u) => !!u && isAdmin(u)) : 0;
+    db.save();
+    if (was !== body.mode) {
+      log(body.mode === 'admins' ? `Sign-in paused by an admin: admins only (${signedOut} sessions ended)` : 'Sign-in turned back on by an admin');
+      mail.notice(body.mode === 'admins' ? 'MHS Today: sign-in paused (admins only)' : 'MHS Today: sign-in is back on', [
+        body.mode === 'admins'
+          ? `${user.name} paused sign-in on MHS Today. Only admins can sign in now; everyone else was signed out.`
+          : `${user.name} turned sign-in back on for everyone on MHS Today.`,
+        '', `The admin panel: ${config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`}`
+      ].join('\n'));
+    }
+    return { mode: signInMode(), signedOut };
+  });
+  route('POST', '/api/admin/sign-in/lock', { auth: 'admin' }, ({ user, body }) => {
+    if (body.confirm !== 'LOCK') throw bad('Type LOCK to confirm');
+    if (!signInLocked()) {
+      const now = Date.now();
+      Object.assign(state.signIn, { lockdown: { at: now, by: user.name }, changedAt: now, changedBy: user.name });
+      const signedOut = endSessions(() => false);
+      db.save();
+      log(`Sign-in LOCKED for everyone by an admin (${signedOut} sessions ended). To undo it, create the file ${UNLOCK_FILE} on this server.`);
+      mail.notice('MHS Today: sign-in LOCKED for everyone', [
+        `${user.name} locked sign-in on MHS Today. Nobody can sign in now, admins included, and everyone was signed out. The pages that need no sign-in stay up.`,
+        '', 'Only the owner can undo this, on the server: create the file', `  ${UNLOCK_FILE}`,
+        '(for example: touch it as root). Within a few seconds sign-in comes back for admins only; then turn it back on for everyone on the admin panel.'
+      ].join('\n'));
+    }
+    return { mode: 'locked' };
+  });
   // Email addresses and full Google names only for the owners (ADMIN_EMAILS); other admins see the
   // display name, like everyone else.
   route('GET', '/api/admin/users', { auth: 'admin' }, ({ user: viewer }) => Object.values(state.users)
@@ -1299,6 +1373,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     // ?connect=tasks: a signed-in person allowing access to their Google Tasks (same round trip).
     const forTasks = url.searchParams.get('connect') === 'tasks';
     const me = forTasks ? currentUser(req) : null;
+    if (signInLocked()) return redirect(res, '/login.html?error=locked');
     if (forTasks && !tasks.enabled) return redirect(res, '/classwork.html');
     if (forTasks && !me) return redirect(res, '/login.html?next=classwork.html');
     if (forTasks && me.role === 'teacher') return redirect(res, '/classwork.html'); // Assignments is for students
@@ -1340,6 +1415,17 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
         log(`Sign-in blocked: Google Workspace domain "${claims.hd || '(none: personal account)'}" is not in ALLOWED_DOMAINS (${config.allowedDomains.join(', ')})`);
         audit('sign-in refused (domain)', req, null, { detail: { email: claims.email, domain: claims.hd || null } });
         return fail('domain');
+      }
+      if (signInLocked()) {
+        audit('sign-in refused (sign-in locked)', req, null, { detail: { email: claims.email } });
+        return fail('locked');
+      }
+      if (signInPaused()) { // admins only: the owners (ADMIN_EMAILS) and accounts an admin promoted
+        const known = Object.values(state.users).find((u) => u.sub === claims.sub) || null;
+        if (!config.adminEmails.has(String(claims.email).toLowerCase()) && !(known && isAdmin(known))) {
+          audit('sign-in refused (sign-in paused: admins only)', req, known, { detail: known ? null : { email: claims.email } });
+          return fail('paused');
+        }
       }
       const { user, isNew } = upsertUser(claims);
       createSession(req, res, user);
@@ -1476,6 +1562,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
         if (url.pathname.startsWith('/api/')) throw new HttpError(404, 'Not found');
         return await serveStatic(req, res, new URL('/__nothing_here__', 'http://localhost')); // the 404 page
       }
+      checkUnlockFile(); // the owner unlocking a sign-in lock on the server (see signInMode)
       if (onAdminHost(req)) req.mhsAdmin = await accessUser(req); // who it is, from the Access token
       if (url.pathname === '/auth/google') return authStart(req, res, url);
       if (url.pathname === '/auth/google/callback') return await authCallback(req, res, url);
