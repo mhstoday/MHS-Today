@@ -46,6 +46,15 @@ test('security headers are on every kind of response', async () => {
     await r.arrayBuffer();
   }
   assert.equal((await c.raw('GET', '/api/health')).headers.get('cache-control'), 'no-store');
+  // pages say no-transform, so a proxy such as Cloudflare adds no scripts of its own (they'd break the CSP)
+  for (const p of ['/', '/login.html', '/no-such-page']) {
+    const r = await c.raw('GET', p, { headers: { Accept: 'text/html' }, xhr: false });
+    assert.equal(r.headers.get('cache-control'), 'no-cache, no-transform', p);
+    await r.arrayBuffer();
+  }
+  const js = await c.raw('GET', '/js/app.js');
+  assert.equal(js.headers.get('cache-control'), 'no-cache', 'scripts keep the plain setting');
+  await js.arrayBuffer();
 });
 
 test('pages, scripts and big answers are sent compressed; each form has its own ETag', async () => {

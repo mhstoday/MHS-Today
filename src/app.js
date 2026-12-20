@@ -204,6 +204,9 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     });
     res.end(res.mhsHead ? undefined : body);
   }
+  function pageCache(res, ext) {
+    return (res.mhsNoStore ? 'no-store' : 'no-cache') + (ext === '.html' ? ', no-transform' : '');
+  }
   function redirect(res, location) {
     res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
     res.end();
@@ -1504,7 +1507,8 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       const ext = path.extname(file);
       const enc = COMPRESSIBLE.has(ext) && st.size > 512 ? pickEncoding(req) : null;
       const etag = `"${base}${enc ? `-${enc}` : ''}"`; // each form of the file has its own tag
-      const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': res.mhsNoStore ? 'no-store' : 'no-cache', ETag: etag };
+      // no-transform on pages: Cloudflare then injects nothing (its analytics beacon would break the CSP)
+      const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': pageCache(res, ext), ETag: etag };
       if (COMPRESSIBLE.has(ext)) headers.Vary = 'Accept-Encoding';
       if (enc) headers['Content-Encoding'] = enc;
       if (path.basename(file) === 'simple.html') { // Simple mode can be embedded in other sites (a teacher's page, a hallway screen)
@@ -1524,7 +1528,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     if (String(req.headers.accept || '').includes('text/html')) {
       try {
         const page = await fs.promises.readFile(path.join(PUBLIC_DIR, '404.html'));
-        res.writeHead(404, { 'Content-Type': MIME['.html'], 'Content-Length': page.length, 'Cache-Control': res.mhsNoStore ? 'no-store' : 'no-cache' });
+        res.writeHead(404, { 'Content-Type': MIME['.html'], 'Content-Length': page.length, 'Cache-Control': pageCache(res, '.html') });
         return res.end(req.method === 'HEAD' ? undefined : page);
       } catch { /* fall through */ }
     }
