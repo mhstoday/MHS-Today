@@ -1034,12 +1034,17 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     db.save();
     if (was !== body.mode) {
       log(body.mode === 'admins' ? `Sign-in paused by an admin: admins only (${signedOut} sessions ended)` : 'Sign-in turned back on by an admin');
-      mail.notice(body.mode === 'admins' ? 'MHS Today: sign-in paused (admins only)' : 'MHS Today: sign-in is back on', [
-        body.mode === 'admins'
-          ? `${user.name} paused sign-in on MHS Today. Only admins can sign in now; everyone else was signed out.`
-          : `${user.name} turned sign-in back on for everyone on MHS Today.`,
-        '', `The admin panel: ${config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`}`
-      ].join('\n'));
+      const paused = body.mode === 'admins';
+      mail.notice({
+        event: paused ? 'sign_in_paused' : 'sign_in_on', level: paused ? 'warning' : 'ok',
+        title: paused ? 'MHS Today: sign-in paused (admins only)' : 'MHS Today: sign-in is back on for everyone',
+        description: paused
+          ? `${user.name} paused sign-in. Only admins can sign in now; ${signedOut} other session${signedOut === 1 ? ' was' : 's were'} signed out.`
+          : `${user.name} turned sign-in back on. Students and teachers can sign in again.`,
+        fields: [['Changed by', user.name], ['Mode', paused ? 'admins only' : 'open']],
+        next: paused ? 'Turn sign-in back on from the admin panel (Sign-in) when you are done.' : 'Nothing. If this was not you, check the audit log on the admin panel.',
+        link: `${config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`}`
+      });
     }
     return { mode: signInMode(), signedOut };
   });
@@ -1051,11 +1056,13 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       const signedOut = endSessions(() => false);
       db.save();
       log(`Sign-in LOCKED for everyone by an admin (${signedOut} sessions ended). To undo it, create the file ${UNLOCK_FILE} on this server.`);
-      mail.notice('MHS Today: sign-in LOCKED for everyone', [
-        `${user.name} locked sign-in on MHS Today. Nobody can sign in now, admins included, and everyone was signed out. The pages that need no sign-in stay up.`,
-        '', 'Only the owner can undo this, on the server: create the file', `  ${UNLOCK_FILE}`,
-        '(for example: touch it as root). Within a few seconds sign-in comes back for admins only; then turn it back on for everyone on the admin panel.'
-      ].join('\n'));
+      mail.notice({
+        event: 'sign_in_locked', level: 'error', title: 'MHS Today: sign-in LOCKED for everyone',
+        description: `${user.name} locked sign-in. Nobody can sign in now, admins included, and ${signedOut} session${signedOut === 1 ? ' was' : 's were'} ended. The pages that need no sign-in stay up.`,
+        fields: [['Locked by', user.name]],
+        next: `Only the owner can undo this, on the server: create the file ${UNLOCK_FILE} (for example with touch, as root). Within seconds sign-in returns for admins only; then turn it on for everyone in the admin panel.`,
+        link: `${config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`}`
+      });
     }
     return { mode: 'locked' };
   });

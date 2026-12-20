@@ -6,6 +6,15 @@ const path = require('node:path');
 
 const list = (v) => String(v || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
 
+function webhookUrl(value) {
+  const v = String(value || '').trim();
+  if (!v) return '';
+  let u;
+  try { u = new URL(v); } catch { throw new Error('ALERT_WEBHOOK_URL must be a web address like https://discord.com/api/webhooks/...'); }
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname))) throw new Error('ALERT_WEBHOOK_URL must start with https://');
+  return u.toString();
+}
+
 function loadConfig(env = process.env) {
   const port = Number(env.PORT) || 8080;
   const publicUrl = String(env.PUBLIC_URL || `http://localhost:${port}`).trim().replace(/\/+$/, '');
@@ -79,6 +88,9 @@ function loadConfig(env = process.env) {
     smtp,
     // Who gets the alert emails (ALERT_EMAILS; default: the owners in ADMIN_EMAILS).
     alertEmails: new Set(list(env.ALERT_EMAILS)),
+    // A chat webhook for the same alerts (src/mail.js): a Discord, Slack or ntfy address, or any URL that takes JSON.
+    // It is a secret (anyone with it can post), so it lives in the environment, never in the repo.
+    alertWebhook: webhookUrl(env.ALERT_WEBHOOK_URL),
     adminHost,
     cfAccess,
     districtAdmins: new Set(list(env.DISTRICT_ADMINS)),
