@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.2.0](https://github.com/mhstoday/MHS-Today/compare/v3.1.0...v3.2.0) (2026-12-20)
+
+
+### Features
+
+* sign in to the admin address through Cloudflare Access, add look-only district staff ([8bdecb0](https://github.com/mhstoday/MHS-Today/commit/8bdecb075673962480732438d92f50520e8572fe))
+* sign in to the admin address through Cloudflare Access, add look-only district staff ([f14e429](https://github.com/mhstoday/MHS-Today/commit/f14e429c2c043a4e7a970e0790faeef7fe46a862))
+
 ## [3.1.0](https://github.com/mhstoday/MHS-Today/compare/v3.0.2...v3.1.0) (2026-12-19)
 
 
