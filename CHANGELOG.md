@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.3.3](https://github.com/mhstoday/MHS-Today/compare/v3.3.2...v3.3.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **admin:** phone layout, plain audit log words and clearer admin texts ([bd02776](https://github.com/mhstoday/MHS-Today/commit/bd02776d30d1c82232f97161830868c5bfeaa8af))
+* let the planner's Copy, Print and Student view buttons wrap on phones ([50c14e6](https://github.com/mhstoday/MHS-Today/commit/50c14e60612975d41ba3a153d1cf425055d27b2c))
+* **login:** show the paused or locked sign-in message once ([167e2ce](https://github.com/mhstoday/MHS-Today/commit/167e2ce19999b9f64ff8fe4bc05a316aa3333905))
+* phone layout of the schedule note, two-week dates and profile tabs ([70891db](https://github.com/mhstoday/MHS-Today/commit/70891dbfc79acdf8505a4a28b21f5f7ca6fcd45d))
+* phone layout, admin panel wording and formatting from a full site check ([79b39cf](https://github.com/mhstoday/MHS-Today/commit/79b39cf8c8ba451981d5a672227b260c47d3095a))
+* say the lunch menu couldn't be loaded on Today instead of "No menu posted" ([46ff170](https://github.com/mhstoday/MHS-Today/commit/46ff170dc19e18cd084cbd684115fe64ff016dfa))
+
 ## [3.3.2](https://github.com/mhstoday/MHS-Today/compare/v3.3.1...v3.3.2) (2026-12-20)
 
 
