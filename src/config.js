@@ -22,6 +22,10 @@ function loadConfig(env = process.env) {
   try { url = new URL(publicUrl); } catch { throw new Error(`PUBLIC_URL is not a valid URL: ${publicUrl}`); }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`PUBLIC_URL must start with http:// or https://: ${publicUrl}`);
 
+  let proxy = String(env.TRUST_PROXY || '').trim().toLowerCase();
+  if (['false', '0', 'off', 'no'].includes(proxy)) proxy = '';
+  if (!['', 'true', 'cloudflare'].includes(proxy)) throw new Error(`TRUST_PROXY must be true, cloudflare or empty: ${env.TRUST_PROXY}`);
+
   const tz = env.SCHOOL_TZ || 'America/Chicago';
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { throw new Error(`SCHOOL_TZ is not a valid time zone: ${tz}`); }
 
@@ -101,8 +105,14 @@ function loadConfig(env = process.env) {
     publicUrl,
     publicHost: url.host.toLowerCase(),
     secure: url.protocol === 'https:',
-    // Behind WebManager's Nginx: believe X-Real-IP (Nginx overwrites it).
-    trustProxy: env.TRUST_PROXY === 'true',
+    // Who is in front of the app, and so which header holds the visitor's address:
+    //   TRUST_PROXY=true        a reverse proxy that overwrites X-Real-IP (WebManager's Nginx)
+    //   TRUST_PROXY=cloudflare  Cloudflare (a tunnel, with or without a plain proxy behind it): Cloudflare
+    //                           overwrites CF-Connecting-IP, and plain http is sent on to https
+    // Only set it when nothing else can reach the app: anyone who can could send the header themselves.
+    trustProxy: proxy === 'true' || proxy === 'cloudflare',
+    clientIpHeader: proxy === 'cloudflare' ? 'cf-connecting-ip' : proxy === 'true' ? 'x-real-ip' : '',
+    behindCloudflare: proxy === 'cloudflare',
     tz,
     google: {
       clientId: String(env.GOOGLE_CLIENT_ID || '').trim(),
