@@ -768,6 +768,11 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 .period-edit > button { font-size: 1.3rem; line-height: 1; }
 .lunch-edit .row { display: grid; grid-template-columns: 5.5em minmax(0, 9em) auto minmax(0, 9em); gap: var(--sp-1h); align-items: center; margin-bottom: var(--sp-1h); }
 .lunch-edit input[type=time] { width: 100%; min-width: 0; padding: var(--sp-1h) var(--sp-2); }
+/* a phone: the lunch's name above its two times, so the times are wide enough to read */
+@media (max-width: 480px) {
+  .lunch-edit .row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .lunch-edit .row > strong { grid-column: 1 / -1; }
+}
 @media (max-width: 720px) {
   .period-edit.head { display: none; }
   .period-edit { grid-template-columns: 1fr 1fr; padding: var(--sp-2); border: 1px solid var(--border); border-radius: 8px; }
@@ -793,6 +798,9 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 .audit-filters .wide { grid-column: 1 / -1; }
 .audit-filters .row { grid-column: 1 / -1; }
 @media (max-width: 720px) { .audit-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+/* admin forms with fields side by side: drop-downs, text and date boxes the same height, so their labels line up */
+.audit-filters :is(input, select), #anchor-form :is(input, select), .days-off-form input { min-height: 41px; }
+#fix-list .fix-head { margin-top: var(--sp-3); }
 /* four narrow columns can't be read on a phone: the table keeps a readable width and scrolls sideways */
 .audit-table { min-width: 640px; }
 /* admin: visitors */
