@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.2](https://github.com/mhstoday/MHS-Today/compare/v3.3.1...v3.3.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* send no-transform on pages so cloudflare injects no analytics script ([fea838b](https://github.com/mhstoday/MHS-Today/commit/fea838b8d3bb62dc0c748b48ec5b1c7bdd288bc1))
+* send no-transform on pages so cloudflare injects no analytics script ([3b640b7](https://github.com/mhstoday/MHS-Today/commit/3b640b798037d6e9dccc1548b14e546987b4470e))
+
 ## [3.3.1](https://github.com/mhstoday/MHS-Today/compare/v3.3.0...v3.3.1) (2026-12-20)
 
 
