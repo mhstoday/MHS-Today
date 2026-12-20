@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.0](https://github.com/mhstoday/MHS-Today/compare/v3.2.0...v3.3.0) (2026-12-20)
+
+
+### Features
+
+* let admins pause sign-in (admins only) or lock it for everyone ([a8c5452](https://github.com/mhstoday/MHS-Today/commit/a8c545222b021199c0bfd9e47a3046c293a31052))
+* let admins pause sign-in (admins only) or lock it for everyone ([a78ec4b](https://github.com/mhstoday/MHS-Today/commit/a78ec4b451a79aabd0e2374466015c00ca2a39de))
+
 ## [3.2.0](https://github.com/mhstoday/MHS-Today/compare/v3.1.0...v3.2.0) (2026-12-20)
 
 
