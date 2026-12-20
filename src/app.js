@@ -1,6 +1,7 @@
 'use strict';
 // HTTP app: security headers, Google sign-in, JSON API, static files.
 const http = require('node:http');
+const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -179,8 +180,10 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   }
 
   function clientIp(req) {
-    const fwd = config.trustProxy ? req.headers['x-real-ip'] : null;
-    return String(fwd || req.socket.remoteAddress || 'unknown').split(',')[0].trim().slice(0, 64);
+    // the proxy's header (X-Real-IP, or CF-Connecting-IP behind Cloudflare) when it holds an address;
+    // anything else in it is ignored, so the log never records text someone made up
+    const fwd = config.clientIpHeader ? String(req.headers[config.clientIpHeader] || '').split(',')[0].trim() : '';
+    return (net.isIP(fwd) ? fwd : String(req.socket.remoteAddress || 'unknown')).slice(0, 64);
   }
   function addCookie(res, value) {
     const prev = res.getHeader('Set-Cookie');
@@ -1552,6 +1555,14 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   ];
   // ...and on the main site, nothing of the admin panel: its page, its script and its API answer 404.
   const ADMIN_ONLY_PATHS = [/^\/admin(\.html)?$/, /^\/js\/pages\/admin\.js$/, /^\/api\/admin(\/|$)/];
+  // One spelling per path before anything is decided by it: /%61dmin.html, /js//pages/admin.js and
+  // /js%2fpages/admin.js are all the file the static server would open for them. null: not a path.
+  function canonicalPath(pathname) {
+    let p;
+    try { p = decodeURIComponent(pathname); } catch { return null; }
+    if (p.includes('\0') || p.includes('\\')) return null;
+    return path.posix.normalize(p.startsWith('/') ? p : `/${p}`);
+  }
   function hostAllows(req, pathname) {
     if (!config.adminHost) return true;
     return onAdminHost(req) ? ADMIN_HOST_PATHS.some((re) => re.test(pathname)) : !ADMIN_ONLY_PATHS.some((re) => re.test(pathname));
@@ -1562,15 +1573,24 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     res.mhsEncoding = pickEncoding(req);
     res.mhsHead = req.method === 'HEAD';
     let url;
-    try { url = new URL(req.url, 'http://localhost'); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
+    // (a request target is a path: "//name/x" is not another host's address)
+    try { url = new URL(String(req.url).replace(/^\/{2,}/, '/'), 'http://localhost'); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
     try {
       if (onAdminHost(req)) {
         res.mhsNoStore = true; // nothing from the admin address is kept in the browser's cache
         // its front page is the admin panel
         if (['/', '/index.html', '/index'].includes(url.pathname)) return redirect(res, '/admin.html');
       }
-      if (!hostAllows(req, url.pathname)) {
-        if (url.pathname.startsWith('/api/')) throw new HttpError(404, 'Not found');
+      // Behind Cloudflare, a page asked for over plain http goes to https (the cookie is https-only anyway)
+      if (config.behindCloudflare && config.secure && /"scheme"\s*:\s*"http"/.test(String(req.headers['cf-visitor'] || ''))) {
+        res.writeHead(308, { Location: `${onAdminHost(req) ? config.adminUrl : config.publicUrl}${req.url.startsWith('/') && !req.url.startsWith('//') ? req.url : '/'}`, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      // (API routes are matched on the address as sent, so one that can't be decoded is judged as sent)
+      const where = canonicalPath(url.pathname) || (url.pathname.startsWith('/api/') ? url.pathname : null);
+      if (where === null) throw bad('Bad request');
+      if (!hostAllows(req, where)) {
+        if (where.startsWith('/api/')) throw new HttpError(404, 'Not found');
         return await serveStatic(req, res, new URL('/__nothing_here__', 'http://localhost')); // the 404 page
       }
       checkUnlockFile(); // the owner unlocking a sign-in lock on the server (see signInMode)
@@ -1578,7 +1598,12 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       if (url.pathname === '/auth/google') return authStart(req, res, url);
       if (url.pathname === '/auth/google/callback') return await authCallback(req, res, url);
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
-      if (url.pathname.startsWith('/cal/')) return calendarFeed.feed(req, res, url);
+      if (url.pathname.startsWith('/cal/')) {
+        // a lock closes the private calendar links too (they show a student's classes without a sign-in);
+        // 503 with Retry-After, so calendar apps keep the subscription and try again later
+        if (signInLocked()) { res.setHeader('Retry-After', '3600'); throw new HttpError(503, 'MHS Today is locked right now. Calendars come back when it is unlocked.'); }
+        return calendarFeed.feed(req, res, url);
+      }
       if (url.pathname.startsWith('/photos/')) return photosFeature.serve(req, res, url, currentUser(req));
       if (url.pathname === '/tools' || url.pathname === '/tools.html') return redirect(res, '/links.html#tools'); // tools are a section of Links
       return await serveStatic(req, res, url);
