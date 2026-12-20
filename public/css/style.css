@@ -284,7 +284,7 @@ tr.note-row td { padding: var(--sp-1) var(--sp-2h); font-size: 0.82rem; color: v
   .schedule-table, .schedule-table tbody { display: block; }
   .schedule-table tr.period-row { display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-3); padding: var(--sp-2h) 0; border-bottom: 1px solid var(--border); }
   .schedule-table tr.period-row > * { border-bottom: none; padding: 0; }
-  .schedule-table tr.period-row td.time { text-align: right; }
+  .schedule-table tr.period-row td.time { text-align: right; width: auto; } /* not 1%: in the grid that squeezed a note to a letter a line */
   .schedule-table tr.period-row td.cls { grid-column: 1 / -1; padding-top: var(--sp-1); }
   .schedule-table tr.period-row td.cls:empty { display: none; }
   .schedule-table tr.note-row, .schedule-table tr.note-row td { display: block; }
@@ -449,7 +449,8 @@ button.wk-day:hover { border-color: var(--link); }
 .wk-note { font-size: 0.7rem; color: var(--muted); min-height: 1em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 480px) { /* five days across a phone: the date on two lines, the note on up to two */
   .weeks { gap: var(--sp-1); }
-  .wk-date { white-space: normal; font-size: 0.7rem; line-height: 1.2; max-width: 4ch; }
+  .wk-date { font-size: 0.7rem; line-height: 1.2; }
+  .wk-date > span { display: block; } /* weekday over date; each stays on one line ("10/12", not "10/1" "2") */
   .wk-note { white-space: normal; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.15; font-size: 0.66rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
 .wk-day.off { background: var(--bg); }
@@ -726,6 +727,11 @@ img.avatar.photo { display: inline-block; flex: none; border-radius: 50%; object
 }
 .subtabs a:hover { color: var(--text); }
 .subtabs a.active { color: var(--primary); border-bottom-color: var(--primary); }
+/* phones: the five sections don't fit in one row, and a row that scrolls hid "Account" off the edge */
+@media (max-width: 600px) {
+  .subtabs { flex-wrap: wrap; overflow-x: visible; }
+  .subtabs a { padding: var(--sp-2) var(--sp-2); }
+}
 
 /* ---- friends as cards ---- */
 .friend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-3); }
@@ -762,6 +768,11 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 .period-edit > button { font-size: 1.3rem; line-height: 1; }
 .lunch-edit .row { display: grid; grid-template-columns: 5.5em minmax(0, 9em) auto minmax(0, 9em); gap: var(--sp-1h); align-items: center; margin-bottom: var(--sp-1h); }
 .lunch-edit input[type=time] { width: 100%; min-width: 0; padding: var(--sp-1h) var(--sp-2); }
+/* a phone: the lunch's name above its two times, so the times are wide enough to read */
+@media (max-width: 480px) {
+  .lunch-edit .row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .lunch-edit .row > strong { grid-column: 1 / -1; }
+}
 @media (max-width: 720px) {
   .period-edit.head { display: none; }
   .period-edit { grid-template-columns: 1fr 1fr; padding: var(--sp-2); border: 1px solid var(--border); border-radius: 8px; }
@@ -787,6 +798,9 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 .audit-filters .wide { grid-column: 1 / -1; }
 .audit-filters .row { grid-column: 1 / -1; }
 @media (max-width: 720px) { .audit-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+/* admin forms with fields side by side: drop-downs, text and date boxes the same height, so their labels line up */
+.audit-filters :is(input, select), #anchor-form :is(input, select), .days-off-form input { min-height: 41px; }
+#fix-list .fix-head { margin-top: var(--sp-3); }
 /* four narrow columns can't be read on a phone: the table keeps a readable width and scrolls sideways */
 .audit-table { min-width: 640px; }
 /* admin: visitors */
@@ -990,6 +1004,7 @@ body.agreeing .tabbar, body.agreeing .nav-wide { display: none !important; } bod
 .plan-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-1h) var(--sp-3); margin: var(--sp-1) 0 var(--sp-2h); }
 .plan-status { margin: 0; }
 .plan-tools [hidden], .plan-tabs[hidden] { display: none; }
+#plan-basic { flex-wrap: wrap; } /* three buttons are wider than a phone card */
 #preview-btn[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 /* the class being edited stands out */
 .pd-class:focus-within { box-shadow: 0 0 0 2px var(--gold-edge); border-radius: 6px; }

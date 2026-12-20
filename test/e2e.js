@@ -246,6 +246,15 @@ const step = (m) => console.log('•', m);
   assert.deepEqual(weeks, ['Mon 9/28 B', 'Tue 9/29 C', 'Wed 9/30 D Advisory', 'Thu 10/1 A', 'Fri 10/2 B',
     'Mon 10/5 – Fall break', 'Tue 10/6 – Fall break', 'Wed 10/7 – Fall break', 'Thu 10/8 C', 'Fri 10/9 D Early rel.']);
   assert.equal(await sp.locator('#weeks .wk-day.today').innerText().then((t) => t.split('\n')[0]), 'Thu 10/1');
+  { // on a phone: the Hour 3 note wraps under the time (not a letter a line), and no date breaks ("10/1" "2")
+    const size = sp.viewportSize();
+    await sp.setViewportSize({ width: 360, height: 800 });
+    const note = await sp.locator('#schedule-body .period-note').first().boundingBox();
+    assert.ok(note && note.width > 120 && note.height < 40, `period note squeezed: ${JSON.stringify(note)}`);
+    const tall = await sp.locator('#weeks .wk-date > span').evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height > parseFloat(getComputedStyle(el).lineHeight) * 1.5).map((el) => el.textContent));
+    assert.deepEqual(tall, []);
+    await sp.setViewportSize(size);
+  }
   // each day's spoken name is what it shows, once: "Wed 9/30 Day D Advisory", not the date twice
   assert.equal(await sp.locator('#weeks button[aria-label]').count(), 0);
   assert.equal(await sp.getByRole('button', { name: 'Wed 9/30 Day D Advisory', exact: true }).count(), 1);
