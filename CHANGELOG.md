@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.3.1](https://github.com/mhstoday/MHS-Today/compare/v3.3.0...v3.3.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* no double period after an admin's name on the sign-in card ([251559d](https://github.com/mhstoday/MHS-Today/commit/251559ddd397725129acee0257e006d493e645d7))
+* no double period after an admin's name on the sign-in card ([60933f8](https://github.com/mhstoday/MHS-Today/commit/60933f8a72bf5420f4a3d147706281936f9c0a2a))
+
 ## [3.3.0](https://github.com/mhstoday/MHS-Today/compare/v3.2.0...v3.3.0) (2026-12-20)
 
 
