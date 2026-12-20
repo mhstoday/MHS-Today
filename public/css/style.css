@@ -996,6 +996,7 @@ body.agreeing .tabbar, body.agreeing .nav-wide { display: none !important; } bod
 .plan-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-1h) var(--sp-3); margin: var(--sp-1) 0 var(--sp-2h); }
 .plan-status { margin: 0; }
 .plan-tools [hidden], .plan-tabs[hidden] { display: none; }
+#plan-basic { flex-wrap: wrap; } /* three buttons are wider than a phone card */
 #preview-btn[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 /* the class being edited stands out */
 .pd-class:focus-within { box-shadow: 0 0 0 2px var(--gold-edge); border-radius: 6px; }
