@@ -1,19 +1,34 @@
 'use strict';
-// ADMIN_HOST: the admin panel on its own address, with its own sign-in and session; the main site
-// keeps nothing of it. (In these tests the site is 127.0.0.1:<port> and the admin host localhost:<port>.)
+// ADMIN_HOST: the admin panel on its own address. Cloudflare Access signs people in there, the app
+// checks Access's signed token on every request and keeps no session of its own; the main site keeps
+// nothing of the admin panel. (In these tests the site is 127.0.0.1:<port> and the admin host localhost:<port>.)
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startApp, closeAll, Client, user } = require('./helpers');
 const { startMockGoogle } = require('./mock-google');
+const { startMockAccess } = require('./mock-access');
 const { loadConfig } = require('../src/config');
 
-let mock;
-test.before(async () => { mock = await startMockGoogle(); });
-test.after(async () => { await mock.close(); });
+// A browser on the admin address behind Cloudflare Access: every request carries the Access token.
+class AccessClient extends Client {
+  constructor(base, token) { super(base); this.token = token; }
+  raw(method, p, opts = {}) {
+    return super.raw(method, p, { ...opts, headers: { ...(this.token ? { 'cf-access-jwt-assertion': this.token } : {}), ...(opts.headers || {}) } });
+  }
+}
+
+let mock, cf;
+test.before(async () => { mock = await startMockGoogle(); cf = await startMockAccess(); });
+test.after(async () => { await mock.close(); await cf.close(); });
 test.afterEach(closeAll);
 
-const withAdminHost = () => startApp({ mock, tweak: (c) => { c.adminHost = `localhost:${c.port}`; c.adminUrl = `http://localhost:${c.port}`; } });
-const adminClient = (ctx) => new Client(`http://localhost:${ctx.config.port}`);
+const withAdminHost = ({ env, access = true } = {}) => startApp({ mock, env, tweak: (c) => {
+  c.adminHost = `localhost:${c.port}`; c.adminUrl = `http://localhost:${c.port}`;
+  if (access) cf.configure(c);
+} });
+// on the admin address, signed in to Access as `email` (null: no token at all)
+const adminClient = (ctx, email = null, opts) => new AccessClient(`http://localhost:${ctx.config.port}`, email ? cf.token(email, opts) : null);
+const auditActions = async (owner) => JSON.stringify((await owner.get('/api/admin/audit')).data);
 async function as(ctx, n, extra, client = ctx.client()) {
   assert.equal((await client.signIn(mock, user(n, extra))).status, 302);
   return client;
@@ -45,55 +60,171 @@ test('main site: the admin page, its script and every /api/admin route answer 40
   assert.doesNotMatch(JSON.stringify(me), /localhost/);
 });
 
-test('admin host: own sign-in (admins only, no new accounts), own Strict 12-hour cookie, and nothing but the admin panel', async () => {
+test('admin host: signed in by Cloudflare Access on every request, no session or cookie, nothing kept in the cache, nothing but the admin panel', async () => {
   const ctx = await withAdminHost();
   await as(ctx, 99, OWNER); // the owner's account exists on the site
   const kid = await as(ctx, 1);
-  const a = adminClient(ctx);
+  const a = adminClient(ctx, OWNER.email);
 
-  // signing in there goes through Google with the admin host's own redirect address
-  const start = await a.raw('GET', '/auth/google');
-  assert.match(decodeURIComponent(start.headers.get('location')), new RegExp(`redirect_uri=http://localhost:${ctx.config.port}/auth/google/callback`));
-  const res = await a.signIn(mock, user(99, OWNER));
-  assert.equal(res.status, 302);
-  const cookie = res.headers.getSetCookie().find((c) => c.startsWith('mhs_admin='));
-  assert.ok(cookie, 'its own cookie');
-  assert.match(cookie, /SameSite=Strict/); assert.match(cookie, /Max-Age=43200/); assert.doesNotMatch(cookie, /Domain=/i);
-  assert.equal((await a.get('/api/admin/status')).status, 200);
-  const session = Object.values(ctx.app.state.sessions).find((s) => s.admin);
-  assert.ok(session.expires - Date.now() <= 12 * 3600e3 && session.expires - Date.now() > 11 * 3600e3);
-  assert.equal((await a.raw('GET', '/admin.html')).status, 200);
-  for (const p of ['/', '/index.html', '/index']) assert.equal((await a.raw('GET', p)).headers.get('location'), '/admin.html', p); // its front page (also after a sign-in with no page asked for)
+  const status = await a.get('/api/admin/status');
+  assert.equal(status.status, 200);
+  assert.equal(status.data.adminSignIn, 'access');
+  assert.equal(status.headers.get('cache-control'), 'no-store');
+  const page = await a.raw('GET', '/admin.html');
+  assert.equal(page.status, 200);
+  assert.equal(page.headers.get('cache-control'), 'no-store', 'admin pages are not kept in the browser cache');
+  assert.equal((await a.raw('GET', '/js/pages/admin.js')).headers.get('cache-control'), 'no-store');
+  assert.equal((await a.raw('GET', '/events.html')).headers.get('cache-control'), 'no-store', '(its 404 page too)');
+  // no cookie and no session: every request is checked against the token
+  assert.equal(a.jar.size, 0, 'no cookie set on the admin address');
+  assert.equal(Object.values(ctx.app.state.sessions).filter((s) => s.admin).length, 0);
+  const me = (await a.get('/api/me')).data;
+  assert.equal(me.user.owner, true);
+  assert.equal(me.config.accessSignIn, true);
+  assert.equal((await adminClient(ctx).get('/api/admin/status')).status, 401, 'the same browser without the token is nobody');
+  for (const p of ['/', '/index.html', '/index']) assert.equal((await a.raw('GET', p)).headers.get('location'), '/admin.html', p);
+  // there is no Google sign-in on the admin address any more
+  for (const p of ['/auth/google', '/auth/google/callback?code=x&state=y']) assert.equal((await a.raw('GET', p)).status, 404, p);
   // the admin host serves nothing else
   for (const p of ['/events.html', '/friends.html', '/js/pages/friends.js', '/cal/abc.ics', '/share.html']) assert.equal((await a.raw('GET', p)).status, 404, p);
   for (const p of ['/api/friends', '/api/classes', '/api/events', '/api/me/export']) assert.equal((await a.get(p)).status, 404, p);
-  // a site session doesn't work on the admin host, and an admin-host session doesn't work on the site
+  // a site session doesn't work on the admin host, and the Access token means nothing on the site
   const siteCookie = [...(await as(ctx, 99, OWNER)).jar].find(([k]) => k === 'mhs_sid');
   const mixed = adminClient(ctx); mixed.jar.set(...siteCookie);
   assert.equal((await mixed.get('/api/admin/status')).status, 401);
-  const other = ctx.client(); other.jar.set('mhs_sid', a.jar.get('mhs_admin'));
-  assert.equal((await other.get('/api/me')).data.user, null);
+  const onSite = new AccessClient(`http://127.0.0.1:${ctx.config.port}`, cf.token(OWNER.email));
+  assert.equal((await onSite.get('/api/me')).data.user, null);
+  // signing out: nothing to end on the server (the page signs out of Access)
+  assert.equal((await a.post('/api/logout')).status, 200);
+  assert.ok((await kid.me()), 'the student\'s own site session is untouched');
+  // one sign-in in the activity log for one Access login, however many requests it makes
+  const log = await auditActions(a);
+  assert.equal(log.match(/sign-in \(admin panel\)"/g).length, 1, log);
+});
 
-  // students can't sign in there, and no account is made for someone new
-  const k = adminClient(ctx);
-  assert.equal((await k.signIn(mock, user(1))).headers.get('location'), '/login.html?error=notadmin');
-  assert.equal((await k.get('/api/admin/status')).status, 401);
-  const before = Object.keys(ctx.app.state.users).length;
-  assert.equal((await adminClient(ctx).signIn(mock, user(55))).headers.get('location'), '/login.html?error=notadmin');
-  assert.equal(Object.keys(ctx.app.state.users).length, before);
-  assert.ok((await kid.me()), 'their own site session is untouched');
+test('admin host: a missing, forged, expired, wrong-audience or wrong-issuer token, and anyone not on the list, are refused', async () => {
+  const ctx = await withAdminHost();
+  await as(ctx, 99, OWNER);
+  await as(ctx, 1); // a student with an account
+  const now = Math.floor(Date.now() / 1000);
+  const refused = {
+    'no token': adminClient(ctx),
+    'bad signature': adminClient(ctx, OWNER.email, { key: cf.otherKey() }),
+    'wrong audience': adminClient(ctx, OWNER.email, { claims: { aud: ['someone-elses-app-aud'] } }),
+    expired: adminClient(ctx, OWNER.email, { claims: { exp: now - 5, iat: now - 700 } }),
+    'wrong issuer': adminClient(ctx, OWNER.email, { claims: { iss: 'https://other.cloudflareaccess.com' } }),
+    'alg none': adminClient(ctx, OWNER.email, { header: { alg: 'none' } }),
+    'not a token': new AccessClient(`http://localhost:${ctx.config.port}`, 'not.a.token'),
+    'a student': adminClient(ctx, 'student@school.test'),
+    'nobody we know': adminClient(ctx, 'stranger@school.test')
+  };
+  for (const [why, c] of Object.entries(refused)) {
+    assert.equal((await c.get('/api/admin/status')).status, 401, why);
+    assert.equal((await c.get('/api/me')).data.user, null, why);
+  }
+  // a plain email header (what Access also sends) is never enough on its own
+  const plain = adminClient(ctx);
+  assert.equal((await plain.get('/api/admin/status', { headers: { 'cf-access-authenticated-user-email': OWNER.email } })).status, 401);
+  // a token signed with a key Access only just started using works (the key list is fetched again)
+  const before = cf.certsHits;
+  cf.rotate();
+  assert.equal((await adminClient(ctx, OWNER.email).get('/api/admin/status')).status, 200);
+  assert.ok(cf.certsHits > before);
+  // the refusals are in the activity log
+  const log = await auditActions(adminClient(ctx, OWNER.email));
+  for (const code of ['signature', 'audience', 'expired', 'issuer', 'not an admin']) assert.match(log, new RegExp(`admin sign-in refused \\(${code}\\)`), code);
+});
 
-  // owner-only things stay owner-only there too
-  const helperSite = await as(ctx, 2, { given_name: 'Hal' });
-  const ownerAdmin = a;
-  await ownerAdmin.put(`/api/admin/users/${(await helperSite.me()).id}`, { admin: true });
-  const helper = await as(ctx, 2, { given_name: 'Hal' }, adminClient(ctx));
+test('admin host: promoted admins get in, owner-only things stay owner-only; an admin who loses the role is out at once', async () => {
+  const ctx = await withAdminHost();
+  await as(ctx, 99, OWNER);
+  const helperSite = await as(ctx, 2, { given_name: 'Hal', email: 'hal@school.test' });
+  const owner = adminClient(ctx, OWNER.email);
+  const id = (await helperSite.me()).id;
+  assert.equal((await adminClient(ctx, 'hal@school.test').get('/api/admin/status')).status, 401, 'not an admin yet');
+  await owner.put(`/api/admin/users/${id}`, { admin: true });
+  const helper = adminClient(ctx, 'hal@school.test');
   assert.equal((await helper.get('/api/admin/users')).status, 200);
   assert.equal((await helper.get('/api/admin/audit')).status, 403);
   assert.equal((await helper.post('/api/admin/backup', { passphrase: 'x'.repeat(12) })).status, 403);
-  // signing out ends only the admin-host session
-  await a.post('/api/logout');
+  await owner.put(`/api/admin/users/${id}`, { admin: false });
+  assert.equal((await helper.get('/api/admin/users')).status, 401, 'the same token is refused once the role is gone');
+});
+
+test('admin host: district reviewers (DISTRICT_ADMINS) see what admins see, change nothing, and everything they open is recorded', async () => {
+  const ctx = await withAdminHost({ env: { DISTRICT_ADMINS: 'Reviewer@District.test' } });
+  assert.equal(ctx.config.districtRole, 'reviewer');
+  await as(ctx, 99, OWNER);
+  const kid = await as(ctx, 1);
+  const r = adminClient(ctx, 'reviewer@district.test');
+  const me = (await r.get('/api/me')).data.user;
+  assert.equal(me.admin, true); assert.equal(me.reviewer, true); assert.equal(me.owner, false); assert.equal(me.mustAgree, false);
+  assert.equal((await r.raw('GET', '/admin.html')).status, 200);
+  // everything the admin page loads works for them (and nothing breaks on a stand-in user)
+  for (const p of ['/api/admin/status', '/api/admin/users?q=sam', '/api/admin/feedback', '/api/admin/notices', '/api/admin/photos', '/api/admin/reports',
+    '/api/admin/school-calendars', '/api/admin/shares', '/api/admin/tool-suggestions', '/api/admin/visits', '/api/calendar', '/api/links', '/api/tools', '/api/groups']) {
+    assert.equal((await r.get(p)).status, 200, p);
+  }
+  // ...but not the owners' things: the activity log, backups, restore, testers
+  for (const p of ['/api/admin/audit', '/api/admin/testers']) assert.equal((await r.get(p)).status, 403, p);
+  // and no change at all, whatever it is
+  const kidId = (await kid.me()).id;
+  for (const [m, p, body] of [['PUT', `/api/admin/users/${kidId}`, { verified: true }], ['PUT', '/api/admin/notices', { announcements: [] }],
+    ['PUT', '/api/admin/school', { graduation: null }], ['POST', '/api/admin/backup', { passphrase: 'x'.repeat(12) }], ['POST', '/api/admin/restore', {}],
+    ['DELETE', `/api/admin/users/${kidId}`]]) {
+    const res = await r.call(m, p, body);
+    assert.equal(res.status, 403, `${m} ${p}`);
+  }
+  assert.ok(ctx.app.state.users[kidId], 'the student is still there');
+  assert.equal(Object.keys(ctx.app.state.users).some((k) => k.startsWith('district-')), false, 'no account is made for them');
+  // the activity log has their sign-in, each thing they opened or searched for, and each refusal
+  const log = await auditActions(adminClient(ctx, OWNER.email));
+  assert.match(log, /sign-in \(admin panel, district reviewer\)/);
+  assert.match(log, /viewed \/api\/admin\/users/);
+  assert.match(log, /"q":"sam"/);
+  assert.match(log, /opened \/admin.html/);
+  assert.match(log, /refused \(district reviewer: look only\)/);
+  // someone not on the list (and not an admin) stays out
+  assert.equal((await adminClient(ctx, 'other@district.test').get('/api/admin/status')).status, 401);
+});
+
+test('admin host: DISTRICT_ROLE=admin gives district staff the admins\' rights (still not the owners\')', async () => {
+  const ctx = await withAdminHost({ env: { DISTRICT_ADMINS: 'boss@district.test', DISTRICT_ROLE: 'admin' } });
+  await as(ctx, 99, OWNER);
+  const d = adminClient(ctx, 'boss@district.test');
+  assert.equal((await d.get('/api/me')).data.user.reviewer, false);
+  assert.equal((await d.put('/api/admin/notices', { announcements: [] })).status, 200);
+  assert.equal((await d.get('/api/admin/audit')).status, 403);
+});
+
+test('admin host without CF_ACCESS_TEAM/CF_ACCESS_AUD: nobody gets in (never a fallback)', async () => {
+  const ctx = await withAdminHost({ access: false });
+  await as(ctx, 99, OWNER);
+  const a = adminClient(ctx, OWNER.email);
   assert.equal((await a.get('/api/admin/status')).status, 401);
+  assert.equal((await a.get('/api/me')).data.config.accessSignIn, false);
+  assert.ok(ctx.logs.some((l) => /nobody can sign in to the admin panel/.test(l)));
+});
+
+test('CF_ACCESS_TEAM, CF_ACCESS_AUD, DISTRICT_ADMINS and DISTRICT_ROLE are checked', () => {
+  const base = { PUBLIC_URL: 'https://mhstoday.example', ADMIN_HOST: 'admin.mhstoday.example' };
+  const aud = 'a'.repeat(64);
+  for (const team of ['your-team', 'your-team.cloudflareaccess.com', 'https://your-team.cloudflareaccess.com/', 'Your-Team']) {
+    assert.deepEqual(loadConfig({ ...base, CF_ACCESS_TEAM: team, CF_ACCESS_AUD: aud }).cfAccess, { team: 'https://your-team.cloudflareaccess.com', aud: [aud] }, team);
+  }
+  assert.deepEqual(loadConfig({ ...base, CF_ACCESS_TEAM: 'your-team', CF_ACCESS_AUD: `${aud}, ${'b'.repeat(64)}` }).cfAccess.aud, [aud, 'b'.repeat(64)]);
+  assert.equal(loadConfig(base).cfAccess, null);
+  assert.throws(() => loadConfig({ ...base, CF_ACCESS_TEAM: 'your-team' }), /CF_ACCESS/);
+  assert.throws(() => loadConfig({ ...base, CF_ACCESS_AUD: aud }), /CF_ACCESS/);
+  for (const bad of ['http://your-team.cloudflareaccess.com', 'https://your-team.cloudflareaccess.com/x', 'a b']) {
+    assert.throws(() => loadConfig({ ...base, CF_ACCESS_TEAM: bad, CF_ACCESS_AUD: aud }), /CF_ACCESS_TEAM/, bad);
+  }
+  assert.throws(() => loadConfig({ ...base, CF_ACCESS_TEAM: 'your-team', CF_ACCESS_AUD: 'x y' }), /CF_ACCESS_AUD/);
+  const c = loadConfig({ ...base, DISTRICT_ADMINS: 'A@District.example, b@district.example' });
+  assert.deepEqual([...c.districtAdmins], ['a@district.example', 'b@district.example']);
+  assert.equal(c.districtRole, 'reviewer');
+  assert.equal(loadConfig({ ...base, DISTRICT_ROLE: 'Admin' }).districtRole, 'admin');
+  assert.throws(() => loadConfig({ ...base, DISTRICT_ROLE: 'owner' }), /DISTRICT_ROLE/);
 });
 
 test('without ADMIN_HOST everything works on the one site, as before', async () => {

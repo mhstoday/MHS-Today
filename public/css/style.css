@@ -109,6 +109,9 @@ a { color: var(--link); }
 /* the admin panel on its own address (ADMIN_HOST): its own small header, no tab bar */
 .admin-host-who { opacity: 0.88; padding: 0 var(--sp-1h); }
 .admin-host .nav .brand, .admin-host-auth > * { white-space: nowrap; }
+/* district reviewers (look only): no buttons that change something, in the panel or its dialogs */
+.look-only #admin-body .btn:not(.look), .look-only #admin-body button.linklike:not(.look),
+.look-only #admin-body button[type=submit], .look-only #dlg .btn, .look-only #dlg button.linklike:not([aria-label="Close"]) { display: none !important; }
 
 /* smaller laptop screens (most Chromebooks): the whole menu stays on one line */
 @media (max-width: 1240px) {

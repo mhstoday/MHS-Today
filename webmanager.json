@@ -67,7 +67,23 @@
     },
     {
       "name": "ADMIN_HOST",
-      "description": "Optional. The admin panel's own host name (like admin.example.org) pointing at this app. When set, the Admin page only works there, with a separate 12-hour admins-only sign-in; add https://ADMIN_HOST/auth/google/callback to the Google client."
+      "description": "Optional. The admin panel's own host name (like admin.example.org) pointing at this app. When set, the Admin page only works there, behind Cloudflare Access (set CF_ACCESS_TEAM and CF_ACCESS_AUD): the app checks Access's signed token on every request and lets in only admins and DISTRICT_ADMINS."
+    },
+    {
+      "name": "CF_ACCESS_TEAM",
+      "description": "With ADMIN_HOST. Your Cloudflare Access team name or address (your-team or your-team.cloudflareaccess.com)."
+    },
+    {
+      "name": "CF_ACCESS_AUD",
+      "description": "With ADMIN_HOST. The audience (AUD) tag of the Cloudflare Access application in front of ADMIN_HOST (several: separate with commas)."
+    },
+    {
+      "name": "DISTRICT_ADMINS",
+      "description": "Optional. School district staff emails (comma-separated) who may open the admin panel on ADMIN_HOST. They need no account on the site. Add them to the Access application's allow list too."
+    },
+    {
+      "name": "DISTRICT_ROLE",
+      "description": "Optional. reviewer (default): DISTRICT_ADMINS can look at everything admins see but change nothing. admin: they get the admins' rights."
     },
     {
       "name": "SMTP_HOST",
