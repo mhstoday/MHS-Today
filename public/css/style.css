@@ -284,7 +284,7 @@ tr.note-row td { padding: var(--sp-1) var(--sp-2h); font-size: 0.82rem; color: v
   .schedule-table, .schedule-table tbody { display: block; }
   .schedule-table tr.period-row { display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-3); padding: var(--sp-2h) 0; border-bottom: 1px solid var(--border); }
   .schedule-table tr.period-row > * { border-bottom: none; padding: 0; }
-  .schedule-table tr.period-row td.time { text-align: right; }
+  .schedule-table tr.period-row td.time { text-align: right; width: auto; } /* not 1%: in the grid that squeezed a note to a letter a line */
   .schedule-table tr.period-row td.cls { grid-column: 1 / -1; padding-top: var(--sp-1); }
   .schedule-table tr.period-row td.cls:empty { display: none; }
   .schedule-table tr.note-row, .schedule-table tr.note-row td { display: block; }
@@ -449,7 +449,8 @@ button.wk-day:hover { border-color: var(--link); }
 .wk-note { font-size: 0.7rem; color: var(--muted); min-height: 1em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 480px) { /* five days across a phone: the date on two lines, the note on up to two */
   .weeks { gap: var(--sp-1); }
-  .wk-date { white-space: normal; font-size: 0.7rem; line-height: 1.2; max-width: 4ch; }
+  .wk-date { font-size: 0.7rem; line-height: 1.2; }
+  .wk-date > span { display: block; } /* weekday over date; each stays on one line ("10/12", not "10/1" "2") */
   .wk-note { white-space: normal; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.15; font-size: 0.66rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
 .wk-day.off { background: var(--bg); }
@@ -726,6 +727,11 @@ img.avatar.photo { display: inline-block; flex: none; border-radius: 50%; object
 }
 .subtabs a:hover { color: var(--text); }
 .subtabs a.active { color: var(--primary); border-bottom-color: var(--primary); }
+/* phones: the five sections don't fit in one row, and a row that scrolls hid "Account" off the edge */
+@media (max-width: 600px) {
+  .subtabs { flex-wrap: wrap; overflow-x: visible; }
+  .subtabs a { padding: var(--sp-2) var(--sp-2); }
+}
 
 /* ---- friends as cards ---- */
 .friend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-3); }

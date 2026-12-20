@@ -211,7 +211,8 @@
       const d = MHSCalendar.addDays(monday, i);
       const v = dayInfo(m.cal, d);
       const note = v.schoolDay ? (v.scheduleType === 'daily' ? '' : SHORT_TYPES[v.scheduleType] || MHSBell.scheduleName(v.scheduleType)) : v.label || 'No school';
-      const shortDay = `${WEEKDAYS[i % 7]} ${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+      // the weekday and the date as two pieces, so a narrow phone puts them on two lines without splitting "10/12"
+      const shortDay = [h('span', null, WEEKDAYS[i % 7]), ' ', h('span', null, `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`)];
       const letter = v.schoolDay ? v.dayLetter || '?' : '–';
       const cls = ['wk-day', v.schoolDay ? null : 'off', d < today ? 'past' : null, d === today ? 'today' : null, d === m.viewDate ? 'viewing' : null].filter(Boolean).join(' ');
       const body = [
