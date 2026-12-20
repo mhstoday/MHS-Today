@@ -332,7 +332,7 @@
     try {
       const data = await api('GET', `/api/lunch?date=${date}`);
       if (S.menuDate !== date) return;
-      if (!data.available) { fill(box, h('p', { class: 'muted small' }, data.error === 'not-configured' ? 'Lunch menu not set up.' : 'No menu posted.')); return; }
+      if (!data.available) { fill(box, h('p', { class: 'muted small' }, data.error === 'not-configured' ? 'Lunch menu not set up.' : data.error === 'unavailable' ? "The menu couldn't be loaded right now." : 'No menu posted.')); return; }
       fill(box, data.sections.slice(0, 4).map((s) => h('div', { class: 'list-row' }, h('div', null,
         s.title ? h('strong', null, s.title) : null,
         h('div', { class: 'small muted' }, s.items.filter((i) => i.kind === 'food').slice(0, 3).map((i) => i.name).join(', '))))));
