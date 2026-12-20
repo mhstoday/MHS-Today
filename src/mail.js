@@ -1,7 +1,8 @@
 'use strict';
 // Email alerts for the owners: when something new is waiting on the admin page (a teacher sign-up or a
 // group to approve, a profile photo, a report, feedback, a tool idea) and when a new release of
-// MHS Today starts. Off unless SMTP_HOST is set (src/config.js).
+// MHS Today starts. Email is off unless SMTP_HOST is set; the same alerts also go to a chat webhook when
+// ALERT_WEBHOOK_URL is set (Discord, Slack, ntfy or generic JSON). Both are configured in src/config.js.
 //
 // Privacy: an alert says only how many things of each kind are waiting and links to the admin page.
 // It never names a student or quotes what they wrote; that stays behind the admin sign-in.
@@ -130,10 +131,48 @@ function message(smtp, to, subject, text) {
   ].join('\r\n');
 }
 
+// One alert as plain text for email: what happened, details, what to do next, and when.
+function alertText(a, site) {
+  const lines = [a.description, ''];
+  for (const [k, v] of a.fields || []) lines.push(`${k}: ${v}`);
+  if (a.fields && a.fields.length) lines.push('');
+  if (a.next) lines.push(`What to do next: ${a.next}`, '');
+  if (a.link) lines.push(`Open: ${a.link}`, '');
+  lines.push(`${site} · ${new Date(a.time).toUTCString()}`);
+  return lines.join('\n');
+}
+
+// The webhook body for each service. Alerts never carry a student's name or anything they wrote.
+function webhookBody(url, a, site) {
+  const colour = { error: 0xe5484d, warning: 0xf5a524, ok: 0x30a46c, info: 0x5865f2 }[a.level] || 0x5865f2;
+  if (/discord(app)?\.com\/api\/webhooks/i.test(url)) {
+    const fields = (a.fields || []).map(([name, value]) => ({ name: String(name).slice(0, 250), value: String(value).slice(0, 1000), inline: String(value).length < 30 }));
+    if (a.next) fields.push({ name: 'What to do next', value: String(a.next).slice(0, 1000) });
+    return { username: site, allowed_mentions: { parse: [] }, embeds: [{ title: a.title.slice(0, 250), description: String(a.description).slice(0, 3500), color: colour, fields: fields.slice(0, 24), url: a.link || undefined, footer: { text: `${site} · ${a.event}` }, timestamp: new Date(a.time).toISOString() }] };
+  }
+  const text = `${a.title}\n${alertText(a, site)}`;
+  if (/hooks\.slack\.com/i.test(url)) return { text };
+  return { event: a.event, level: a.level, title: a.title, text, description: a.description, fields: Object.fromEntries(a.fields || []), next: a.next || null, link: a.link || null, time: new Date(a.time).toISOString() };
+}
+
+async function postWebhook(url, a, site) {
+  let res;
+  if (/ntfy/i.test(url)) {
+    const title = /^[\x20-\x7e]*$/.test(a.title) ? a.title : `=?UTF-8?B?${Buffer.from(a.title).toString('base64')}?=`;
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8', Title: title, Priority: a.level === 'error' ? 'high' : 'default', ...(a.link ? { Click: a.link } : {}) }, body: alertText(a, site), signal: AbortSignal.timeout(10e3) });
+  } else {
+    res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(webhookBody(url, a, site)), signal: AbortSignal.timeout(10e3) });
+  }
+  if (!res.ok) throw new Error(`the webhook answered HTTP ${res.status}`);
+}
+
 // The admin-queue alerts. `shared` is the app's shared toolbox (src/app.js); `version` the running release.
-module.exports = function mail(shared, { version, send = sendMail } = {}) {
+module.exports = function mail(shared, { version, send = sendMail, post = postWebhook } = {}) {
   const { state, db, log, config, isPlainObject } = shared;
   const smtp = config.smtp;
+  const hook = config.alertWebhook || '';
+  const SITE = 'MHS Today';
+  const on = () => !!(smtp || hook);
   const to = () => [...(config.alertEmails.size ? config.alertEmails : config.adminEmails)];
   if (!isPlainObject(state.mailAlerts)) state.mailAlerts = {};
   const memo = state.mailAlerts;
@@ -158,22 +197,28 @@ module.exports = function mail(shared, { version, send = sendMail } = {}) {
   const countByKind = (keys) => Object.fromEntries(KINDS.map(([k]) => [k, keys.filter((x) => x.startsWith(`${k}:`)).length]));
   const linkTo = () => (config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`);
 
-  async function deliver(subject, text) {
-    try {
-      await send(smtp, { to: to(), subject, text });
-      lastError = '';
-      return true;
-    } catch (e) {
-      // Log a failure once, not every few minutes while it lasts.
-      if (e.message !== lastError) log(`Alert email failed: ${e.message}`);
-      lastError = e.message;
-      return false;
+  // Sends one alert to the owners' email and to the chat webhook; true when at least one got it.
+  // alert: { event, level, title, description, fields: [[name, value]], next, link }
+  async function deliver(alert) {
+    const a = { level: 'info', fields: [], time: Date.now(), ...alert };
+    let ok = false;
+    const failures = [];
+    if (smtp) {
+      try { await send(smtp, { to: to(), subject: a.title, text: alertText(a, SITE) }); ok = true; } catch (e) { failures.push(`email: ${e.message}`); }
     }
+    if (hook) {
+      try { await post(hook, a, SITE); ok = true; } catch (e) { failures.push(`webhook: ${String(e.message).replace(hook, '[webhook]')}`); }
+    }
+    const err = failures.join('; ');
+    // Log a failure once, not every few minutes while it lasts.
+    if (err && err !== lastError) log(`Alert failed: ${err}`);
+    lastError = err;
+    return ok;
   }
 
   // Emails the owners about anything that has come in since the last alert. Run every few minutes.
   async function check() {
-    if (!smtp || running) return running;
+    if (!on() || running) return running;
     running = (async () => {
       const now = waiting();
       const known = new Set(memo.sent);
@@ -182,10 +227,15 @@ module.exports = function mail(shared, { version, send = sendMail } = {}) {
         const added = countByKind(fresh), total = countByKind(now);
         const lines = KINDS.filter(([k]) => added[k]).map(([k, one, many]) => `- ${added[k]} ${added[k] === 1 ? one : many}${total[k] > added[k] ? ` (${total[k]} waiting in all)` : ''}`);
         const n = fresh.length;
-        const ok = await deliver(`MHS Today: ${n} new ${n === 1 ? 'thing' : 'things'} waiting for you`, [
-          'New on the MHS Today admin page:', '', ...lines, '', `Open the admin page: ${linkTo()}`, '',
-          'This email only counts what is waiting; the details are on the admin page.'
-        ].join('\n'));
+        const waitingAll = now.length;
+        const ok = await deliver({
+          event: 'admin_queue', level: 'warning',
+          title: `MHS Today: ${n} new ${n === 1 ? 'item' : 'items'} waiting for approval or review`,
+          description: `${n === 1 ? 'Something new has' : 'Some new things have'} arrived on the MHS Today admin page and nothing happens with ${n === 1 ? 'it' : 'them'} until an admin acts.\n${lines.join('\n')}`,
+          fields: [['Waiting in all', String(waitingAll)]],
+          next: 'Open the admin page and approve or reject each item. Teacher sign-ups and groups stay blocked until approved.',
+          link: linkTo()
+        });
         if (!ok) return;
       }
       // Forget what has been dealt with, so it can alert again if it ever comes back.
@@ -196,13 +246,16 @@ module.exports = function mail(shared, { version, send = sendMail } = {}) {
 
   // Once per release: say a new version of MHS Today is running.
   async function announceVersion() {
-    if (!smtp || !version || memo.version === version) return;
+    if (!on() || !version || memo.version === version) return;
     const before = memo.version;
     if (before) {
-      const ok = await deliver(`MHS Today updated to ${version}`, [
-        `MHS Today was updated from ${before} to ${version} and is running.`, '',
-        'What changed is in the release notes on GitHub.'
-      ].join('\n'));
+      const ok = await deliver({
+        event: 'release_installed', level: 'ok', title: `MHS Today updated to ${version}`,
+        description: `The server installed a new release and restarted. It is running now.`,
+        fields: [['Was', before], ['Now', version]],
+        next: 'Nothing, unless something looks wrong: then check the release notes on GitHub and the health page.',
+        link: `${config.publicUrl}/api/health`
+      });
       if (!ok) return;
     }
     memo.version = version;
@@ -212,8 +265,8 @@ module.exports = function mail(shared, { version, send = sendMail } = {}) {
   return {
     check, announceVersion, waiting,
     // A one-off email to the owners (the sign-in switches); resolves false when email isn't set up or fails.
-    notice: (subject, text) => (smtp ? deliver(subject, text) : Promise.resolve(false)),
-    status: () => ({ emailAlerts: !!smtp, emailAlertsTo: smtp ? to().length : 0 }),
+    notice: (alert) => (on() ? deliver(alert) : Promise.resolve(false)),
+    status: () => ({ emailAlerts: !!smtp, emailAlertsTo: smtp ? to().length : 0, webhookAlerts: !!hook }),
     // Nothing of anyone's goes in a backup; a deleted account's ids are dropped from the memo.
     exportData: () => ({}),
     importData: () => ({}),
@@ -226,3 +279,5 @@ module.exports = function mail(shared, { version, send = sendMail } = {}) {
   };
 };
 module.exports.sendMail = sendMail;
+module.exports.postWebhook = postWebhook;
+module.exports.webhookBody = webhookBody;

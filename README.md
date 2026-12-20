@@ -96,6 +96,7 @@ This repo is a WebManager **app** (`Dockerfile` + `webmanager.json`), so [app ho
    | `SMTP_PASS` | no | The relay password. For Gmail, an app password (Google account → Security → App passwords), not the account password. |
    | `SMTP_FROM` | no | Who the alerts come from, e.g. `MHS Today <alerts@example.com>`. Default: `SMTP_USER`. Gmail only sends as the signed-in address or one added to it. |
    | `ALERT_EMAILS` | no | Comma-separated addresses that get the alert emails. Default: `ADMIN_EMAILS`. |
+   | `ALERT_WEBHOOK_URL` | no | A chat webhook that gets the same alerts as the emails (Discord, Slack, ntfy, or any address that takes JSON), each saying what happened, the details, and what to do next. Works without SMTP. It is a secret: set it in the environment, never in git. Empty: no webhook. |
 
 4. **First sign-in**: open the site, sign in with an admin email, open **Admin**, and set the day letter ("this date is Day B"), the weekday pattern if some weekdays are always Advisory/Early Release, and your no-school dates. The day letter then advances by itself on every school day. The Admin page's **Overview** points out anything missing (and only then).
 

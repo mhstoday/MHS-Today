@@ -93,7 +93,7 @@ test('alerts: one email per batch of new admin to-dos, counts only, nothing twic
   await ctx.app.runAlerts();
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0].to, ['boss@school.test']);
-  assert.equal(sent[0].subject, 'MHS Today: 2 new things waiting for you');
+  assert.equal(sent[0].subject, 'MHS Today: 2 new items waiting for approval or review');
   assert.match(sent[0].text, /- 1 teacher sign-up to approve\n- 1 new feedback message/);
   assert.match(sent[0].text, new RegExp(`${ctx.base}/admin.html`));
   assert.doesNotMatch(sent[0].text, /Secret|Smith|User1|User2|school\.test/, 'no names, emails or what anyone wrote');
@@ -106,7 +106,7 @@ test('alerts: one email per batch of new admin to-dos, counts only, nothing twic
   fail = true;
   await ctx.app.runAlerts();
   await ctx.app.runAlerts();
-  assert.equal(ctx.logs.filter((l) => /Alert email failed: relay down/.test(l)).length, 1);
+  assert.equal(ctx.logs.filter((l) => /Alert failed: email: relay down/.test(l)).length, 1);
   fail = false;
   await ctx.app.runAlerts();
   assert.equal(sent.length, 2);
@@ -139,4 +139,32 @@ test('alerts: a new release is announced once; nothing is sent when email is off
   const boss = off.client();
   await boss.signIn(mock, user(99, { email: 'admin@school.test' }));
   assert.equal((await boss.get('/api/admin/status')).data.emailAlerts, false);
+});
+
+test('webhook: the same alerts go to ALERT_WEBHOOK_URL as a Discord embed, a Slack text or JSON, with what to do next', async () => {
+  const http = require('node:http');
+  const { webhookBody } = require('../src/mail');
+  const alert = { event: 'admin_queue', level: 'warning', title: 'T', description: 'D', fields: [['Waiting in all', '2']], next: 'Open it', link: 'https://x.example/admin.html', time: Date.now() };
+  const d = webhookBody('https://discord.com/api/webhooks/1/abc', alert, 'MHS Today');
+  assert.equal(d.embeds[0].title, 'T');
+  assert.ok(d.embeds[0].fields.some((f) => f.name === 'What to do next' && f.value === 'Open it'));
+  assert.deepEqual(d.allowed_mentions, { parse: [] });
+  assert.match(webhookBody('https://hooks.slack.com/services/x', alert, 'MHS Today').text, /What to do next: Open it/);
+  assert.equal(webhookBody('https://example.com/h', alert, 'MHS Today').next, 'Open it');
+  assert.throws(() => loadConfig({ ALERT_WEBHOOK_URL: 'http://example.com/x' }), /https/);
+
+  const got = [];
+  const srv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { got.push(JSON.parse(b)); res.end('ok'); }); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  try {
+    const ctx = await startApp({ mock, env: { ALERT_WEBHOOK_URL: `http://127.0.0.1:${srv.address().port}/hook`, ADMIN_EMAILS: 'boss@school.test' } });
+    const kid = ctx.client();
+    await kid.signIn(mock, user(1));
+    await kid.post('/api/feedback', { type: 'idea', message: 'Secret idea about Ms. Smith' });
+    await ctx.app.runAlerts();
+    assert.equal(got.length, 1, 'webhook alone is enough, no SMTP needed');
+    assert.equal(got[0].event, 'admin_queue');
+    assert.match(got[0].next, /Open the admin page/);
+    assert.doesNotMatch(JSON.stringify(got[0]), /Secret|Smith/);
+  } finally { srv.close(); }
 });

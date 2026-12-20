@@ -109,6 +109,10 @@
     {
       "name": "ALERT_EMAILS",
       "description": "Optional. Comma-separated addresses that get the alert emails. Default: ADMIN_EMAILS."
+    },
+    {
+      "name": "ALERT_WEBHOOK_URL",
+      "description": "Optional. A Discord, Slack or ntfy webhook address that gets the same alerts as the emails. It is a secret."
     }
   ]
 }
