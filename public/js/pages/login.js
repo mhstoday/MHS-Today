@@ -67,5 +67,7 @@
     box.hidden = false;
     box.textContent = MESSAGES[code] || MESSAGES.failed;
     if (code === 'domain' && domains.length) box.textContent += ` Use an account that ends in ${domains.map((d) => '@' + d).join(' or ')}.`;
+    // refused because sign-in is paused or locked: that message already says it (not twice)
+    if (me.config.signIn && me.config.signInMode === { paused: 'admins', locked: 'locked' }[code]) $('login-setup').hidden = true;
   }
 })();
