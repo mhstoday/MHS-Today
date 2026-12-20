@@ -72,9 +72,9 @@ test('admin host: signed in by Cloudflare Access on every request, no session or
   assert.equal(status.headers.get('cache-control'), 'no-store');
   const page = await a.raw('GET', '/admin.html');
   assert.equal(page.status, 200);
-  assert.equal(page.headers.get('cache-control'), 'no-store', 'admin pages are not kept in the browser cache');
+  assert.equal(page.headers.get('cache-control'), 'no-store, no-transform', 'admin pages are not kept in the browser cache');
   assert.equal((await a.raw('GET', '/js/pages/admin.js')).headers.get('cache-control'), 'no-store');
-  assert.equal((await a.raw('GET', '/events.html')).headers.get('cache-control'), 'no-store', '(its 404 page too)');
+  assert.equal((await a.raw('GET', '/events.html')).headers.get('cache-control'), 'no-store', '(its 404 answer too)');
   // no cookie and no session: every request is checked against the token
   assert.equal(a.jar.size, 0, 'no cookie set on the admin address');
   assert.equal(Object.values(ctx.app.state.sessions).filter((s) => s.admin).length, 0);
