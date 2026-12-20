@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.4.1](https://github.com/mhstoday/MHS-Today/compare/v3.4.0...v3.4.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* admin page reachable on the main site by an encoded address, real visitor addresses behind Cloudflare, http to https ([d3bd909](https://github.com/mhstoday/MHS-Today/commit/d3bd90973db21e1f1678ecc82c4787add07c106e))
+* close the admin page on the main site however its address is spelled ([36b1b15](https://github.com/mhstoday/MHS-Today/commit/36b1b15959d58dca814c40418e5b9cab69530834))
+
 ## [3.4.0](https://github.com/mhstoday/MHS-Today/compare/v3.3.3...v3.4.0) (2026-12-20)
 
 
