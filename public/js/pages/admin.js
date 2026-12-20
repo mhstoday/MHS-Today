@@ -207,7 +207,7 @@
   // can undo that, on the server).
   function renderSignIn() {
     const s = status.signInSwitch || { mode: 'open' };
-    const when = s.changedAt ? ` Changed ${new Date(s.changedAt).toLocaleString()}${s.changedBy ? ` by ${s.changedBy}` : ''}.` : '';
+    const when = s.changedAt ? ` Changed ${new Date(s.changedAt).toLocaleString()}${s.changedBy ? ` by ${s.changedBy}` : ''}`.replace(/\.?$/, '.') : '';
     $('signin-state').textContent = s.mode === 'admins'
       ? `Paused: only admins can sign in. Everyone else was signed out and can't sign in until an admin turns sign-in back on.${when}`
       : s.mode === 'locked' ? 'Locked for everyone. Only the site owner can unlock it, on the server.'
