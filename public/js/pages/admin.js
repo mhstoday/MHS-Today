@@ -10,6 +10,20 @@
     errBox.textContent = 'This page is for admins only.';
     return;
   }
+  // District reviewers look and change nothing: every button that changes something is hidden (style.css,
+  // .look-only) and every field is read-only. The server refuses their changes anyway.
+  if (me.reviewer) {
+    document.body.classList.add('look-only');
+    const note = h('p', { class: 'notice', id: 'look-only-note' }, 'You are viewing the admin panel as district staff: you can look at everything here, but not change anything. What you open is recorded in the activity log.');
+    errBox.after(note);
+    const KEEP = 'input[type=search], #tab-select, #people-filter, #fb-filter, #audit-form *';
+    const lock = (root) => {
+      for (const el of root.querySelectorAll('input, select, textarea')) if (!el.matches(KEEP) && !el.disabled) el.disabled = true;
+    };
+    lock(document);
+    new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) lock(n.parentElement || n); })
+      .observe(document.body, { childList: true, subtree: true });
+  }
   const { addDays, dayInfo, nextSchoolDay } = MHSCalendar;
   const BUILT_IN_TYPES = ['daily', 'advisory', 'early_release'];
   const typeName = (t) => MHSBell.scheduleName(t);
@@ -117,6 +131,9 @@
       status.signIn ? item('ok', 'Google sign-in is configured.') : item('bad', 'Google sign-in is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.'),
       item(status.signIn ? 'info' : 'bad', 'Google redirect URI to register: ', h('code', null, status.redirectUri), ' ',
         h('button', { class: 'linklike', type: 'button', onclick: () => copyText(status.redirectUri) }, 'Copy')),
+      status.adminSignIn === 'access' ? item('ok', 'The admin panel signs people in through Cloudflare Access, checked on every request.')
+        : status.adminSignIn === 'none' ? item('bad', 'ADMIN_HOST is set but CF_ACCESS_TEAM and CF_ACCESS_AUD are not: nobody can sign in to the admin panel.') : null,
+      status.districtAdmins ? item('info', `${plural(status.districtAdmins, 'district staff email')} can open the admin panel (${status.districtRole === 'reviewer' ? 'look only' : 'as admins'}).`) : null,
       status.allowedDomains.length
         ? item('ok', 'Only these Google Workspace domains can sign in: ', h('strong', null, status.allowedDomains.join(', ')))
         : item('warn', 'Any Google account can sign in. Set ALLOWED_DOMAINS (your school\'s domain) to limit it.'),
@@ -131,7 +148,7 @@
         return item(sem.semester2 && sem.semester2End ? 'ok' : 'info', text, ' ', h('a', { href: '#people' }, 'Change'));
       })(),
       item('info', `Event posting: ${POSTING_NAMES[status.eventPosting]}. School time zone: ${status.tz}.`)
-    ];
+    ].filter(Boolean);
     // problems only when something is wrong; everything is under "Site settings"
     const problems = items.filter((i) => i.level === 'bad' || i.level === 'warn');
     $('problems-card').hidden = !problems.length;
@@ -173,11 +190,11 @@
           h('button', { class: 'btn small', type: 'button', onclick: act(() => api('POST', `/api/admin/tool-suggestions/${t.id}/accept`, {}), 'Added to Tools') }, 'Add to tools'),
           h('button', { class: 'linklike danger', type: 'button', onclick: act(() => api('DELETE', `/api/admin/tool-suggestions/${t.id}`), 'Dismissed') }, 'Dismiss')))),
       status.reportsOpen ? h('div', { class: 'list-row' }, h('div', null, h('span', { class: 'badge urgent' }, 'Reported'), ` ${plural(status.reportsOpen, 'thing')} to review`),
-        h('button', { class: 'btn small', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
+        h('button', { class: 'btn small look', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
       status.photosPending ? h('div', { class: 'list-row' }, h('div', null, h('span', { class: 'badge vis' }, 'Photos'), ` ${plural(status.photosPending, 'profile photo')} to approve`),
-        h('button', { class: 'btn small', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
+        h('button', { class: 'btn small look', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
       status.feedbackNew ? h('div', { class: 'list-row' }, h('div', null, h('span', { class: 'badge vis' }, 'Feedback'), ` ${plural(status.feedbackNew, 'new message')}`),
-        h('button', { class: 'btn small', type: 'button', onclick: () => openTab('feedback') }, 'Read')) : null
+        h('button', { class: 'btn small look', type: 'button', onclick: () => openTab('feedback') }, 'Read')) : null
     ].filter(Boolean);
     setCount('count-overview', pending.length + ideas.length + teachers.length);
     fill($('queue'), rows.length ? rows : h('p', { class: 'muted small' }, 'Nothing waiting. 🎉'));

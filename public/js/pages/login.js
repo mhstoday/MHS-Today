@@ -15,8 +15,7 @@
     full: 'This site has reached its account limit.',
     archived: 'Your class has graduated, so your account was archived. Congratulations! If this is a mistake, ask an admin.',
     inactive: 'Your account was archived because nobody signed in to it for a year. Ask an admin to restore it.',
-    left: 'Your account was archived because you left the school. If this is a mistake, ask an admin.',
-    notadmin: 'This is the admin panel\'s sign-in, for MHS Today admins only.'
+    left: 'Your account was archived because you left the school. If this is a mistake, ask an admin.'
   };
 
   let me;
@@ -27,6 +26,22 @@
     return;
   }
   if (me.user) { location.replace(next); return; }
+  // The admin panel's address: Cloudflare Access signs people in there (no Google button of our own).
+  // Landing here means the account Access signed in isn't an admin, or the sign-in has ended.
+  if (me.config.adminHost) {
+    document.title = 'Admin sign-in - MHS Today';
+    $('google-btn').parentElement.hidden = true;
+    for (const card of document.querySelectorAll('main .card')) if (!card.contains($('login-error'))) card.hidden = true;
+    const box = $('login-error');
+    box.hidden = false;
+    box.textContent = me.config.accessSignIn
+      ? 'This account can\'t open the MHS Today admin panel. It is only for MHS Today admins and the district staff they have added.'
+      : 'The admin panel\'s sign-in (Cloudflare Access) has not been set up yet. Ask the site owner.';
+    const hint = $('login-hint');
+    hint.textContent = 'The admin panel signs you in with your school account through Cloudflare Access, every time you open it. ';
+    if (me.config.accessSignIn) hint.append(h('a', { href: '/cdn-cgi/access/logout' }, 'Sign in with another account'));
+    return;
+  }
 
   const button = $('google-btn');
   button.href = '/auth/google?next=' + encodeURIComponent(next);

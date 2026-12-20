@@ -24,6 +24,33 @@ function loadConfig(env = process.env) {
   }
   if (adminHost && adminHost === url.host.toLowerCase()) throw new Error('ADMIN_HOST must be a different host from PUBLIC_URL');
 
+  // The admin panel's sign-in (src/access.js): Cloudflare Access in front of ADMIN_HOST signs people in,
+  // and the app checks Access's signed token on every request. CF_ACCESS_TEAM is the team name or its
+  // address (your-team, your-team.cloudflareaccess.com or https://your-team.cloudflareaccess.com); CF_ACCESS_AUD is
+  // the Access application's audience (AUD) tag, or several separated by commas.
+  const teamRaw = String(env.CF_ACCESS_TEAM || '').trim().toLowerCase().replace(/\/+$/, '');
+  const accessAud = String(env.CF_ACCESS_AUD || '').split(',').map((s) => s.trim()).filter(Boolean);
+  let cfAccess = null;
+  if (teamRaw || accessAud.length) {
+    if (!teamRaw || !accessAud.length) throw new Error('Set both CF_ACCESS_TEAM and CF_ACCESS_AUD (or neither)');
+    let team = teamRaw;
+    if (/^[a-z0-9-]+$/.test(team)) team = `https://${team}.cloudflareaccess.com`;
+    else if (!/^https?:\/\//.test(team)) team = `https://${team}`;
+    let t;
+    try { t = new URL(team); } catch { throw new Error(`CF_ACCESS_TEAM is not a team name or address: ${env.CF_ACCESS_TEAM}`); }
+    // plain http only for a test server on this machine
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(t.hostname);
+    if ((t.protocol !== 'https:' && !(t.protocol === 'http:' && loopback)) || t.pathname !== '/' || t.search || t.hash) {
+      throw new Error(`CF_ACCESS_TEAM is not a team name or address: ${env.CF_ACCESS_TEAM}`);
+    }
+    for (const a of accessAud) if (!/^[A-Za-z0-9_-]{8,200}$/.test(a)) throw new Error(`CF_ACCESS_AUD is not an Access audience tag: ${a}`);
+    cfAccess = { team: t.origin, aud: accessAud };
+  }
+  // District staff who may open the admin panel (DISTRICT_ADMINS, emails), and what they may do there
+  // (DISTRICT_ROLE): reviewer = look only (the default), admin = what the site's own admins can do.
+  const districtRole = String(env.DISTRICT_ROLE || 'reviewer').trim().toLowerCase();
+  if (!['reviewer', 'admin'].includes(districtRole)) throw new Error(`DISTRICT_ROLE must be reviewer or admin: ${env.DISTRICT_ROLE}`);
+
   // Email alerts for the owners (src/mail.js): off unless SMTP_HOST is set. Sent through a relay such as
   // smtp.gmail.com (port 465 or 587) with SMTP_USER and an app password in SMTP_PASS.
   let smtp = null;
@@ -53,6 +80,9 @@ function loadConfig(env = process.env) {
     // Who gets the alert emails (ALERT_EMAILS; default: the owners in ADMIN_EMAILS).
     alertEmails: new Set(list(env.ALERT_EMAILS)),
     adminHost,
+    cfAccess,
+    districtAdmins: new Set(list(env.DISTRICT_ADMINS)),
+    districtRole,
     adminUrl: adminHost ? `${url.protocol}//${adminHost}` : '',
     host: env.HOST || '0.0.0.0',
     dataDir: env.DATA_DIR || path.join(__dirname, '..', 'data'),

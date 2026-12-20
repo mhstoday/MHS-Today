@@ -187,10 +187,12 @@ function icon(name) {
   return svg;
 }
 async function signOut() {
+  // the admin panel's address keeps no sign-in of its own: sign out of Cloudflare Access there
+  if (siteConfig.adminHost) { location.href = '/cdn-cgi/access/logout'; return; }
   await forgetThisDevice(); // before signing out: removing the subscription needs the session
   try { await api('POST', '/api/logout', {}); } finally {
     await clearOfflineCopy();
-    location.href = siteConfig.adminHost ? 'login.html' : 'index.html'; // the admin panel's address has only its sign-in
+    location.href = 'index.html';
   }
 }
 
@@ -323,7 +325,7 @@ function renderAdminHostNav(nav, user) {
     h('a', { href: 'admin.html', class: 'brand' }, h('img', { src: 'icon-167.png', alt: '', width: '28', height: '28' }), 'MHS Today Admin'),
     h('span', { class: 'nav-auth admin-host-auth' },
       siteConfig.siteUrl ? h('a', { href: siteConfig.siteUrl + '/' }, 'Main site') : null,
-      user ? h('span', { class: 'admin-host-who' }, user.name) : null,
+      user ? h('span', { class: 'admin-host-who' }, user.name, user.reviewer ? ' · look only' : '') : null,
       user ? h('button', { class: 'linklike', type: 'button', onclick: signOut }, 'Sign out') : null));
   renderFooter(user);
 }
