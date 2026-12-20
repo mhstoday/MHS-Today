@@ -51,6 +51,16 @@
           <h2>Waiting for you</h2>
           <div id="queue"><p class="muted small">Loading…</p></div>
         </div>
+        <div class="card" id="signin-card">
+          <h2>Sign-in</h2>
+          <p id="signin-state" role="status"></p>
+          <p><button class="btn small" type="button" id="signin-toggle">Pause sign-in (admins only)</button></p>
+          <details id="signin-lock-box">
+            <summary>Lock sign-in for everyone</summary>
+            <p class="small">For emergencies. Signs everyone out right away, admins included, and closes this admin panel. Nobody can sign in again until the site owner unlocks it on the server; the pages that need no sign-in stay up.</p>
+            <p><button class="btn small danger" type="button" id="signin-lock">Lock sign-in for everyone</button></p>
+          </details>
+        </div>
         <details class="card">
           <summary>Site settings</summary>
           <ul class="checklist" id="setup"></ul>

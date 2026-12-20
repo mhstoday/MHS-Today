@@ -211,6 +211,8 @@ module.exports = function mail(shared, { version, send = sendMail } = {}) {
 
   return {
     check, announceVersion, waiting,
+    // A one-off email to the owners (the sign-in switches); resolves false when email isn't set up or fails.
+    notice: (subject, text) => (smtp ? deliver(subject, text) : Promise.resolve(false)),
     status: () => ({ emailAlerts: !!smtp, emailAlertsTo: smtp ? to().length : 0 }),
     // Nothing of anyone's goes in a backup; a deleted account's ids are dropped from the memo.
     exportData: () => ({}),

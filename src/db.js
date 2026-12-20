@@ -35,7 +35,8 @@ function emptyState() {
     school: { graduation: null, graduated: null }, // graduation day (src/app.js: graduate())
     vapid: null,       // push notification keys (src/push.js); made on first start
     sentReminders: {}, // reminder key -> expiry, so each reminder goes out once
-    mailAlerts: {}     // what the owners were last emailed about (src/mail.js)
+    mailAlerts: {},    // what the owners were last emailed about (src/mail.js)
+    signIn: {}         // the admins' sign-in switches: { mode: 'open' | 'admins', lockdown } (src/app.js)
   };
 }
 
@@ -56,7 +57,7 @@ function openDb(dataDir, log = () => {}) {
     }
     if (!isObj(parsed)) throw new Error(`${file} has an unexpected format.`);
     if (parsed.version === VERSION) {
-      for (const k of ['users', 'sessions', 'calendar', 'vapid', 'sentReminders', 'mailAlerts', 'school', 'planCounts']) if (isObj(parsed[k])) state[k] = parsed[k];
+      for (const k of ['users', 'sessions', 'calendar', 'vapid', 'sentReminders', 'mailAlerts', 'school', 'planCounts', 'signIn']) if (isObj(parsed[k])) state[k] = parsed[k];
       for (const k of ['events', 'links', 'groups', 'tools', 'toolSuggestions', 'announcements', 'countdowns', 'blockedWords', 'studySessions', 'feedback', 'reports', 'classEvents', 'plans', 'planTemplates', 'planCourses', 'planLessons', 'planTrash', 'planUndo', 'planDaysOff', 'shares', 'todos']) {
         if (Array.isArray(parsed[k])) state[k] = parsed[k];
       }

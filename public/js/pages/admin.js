@@ -138,6 +138,7 @@
         ? item('ok', 'Only these Google Workspace domains can sign in: ', h('strong', null, status.allowedDomains.join(', ')))
         : item('warn', 'Any Google account can sign in. Set ALLOWED_DOMAINS (your school\'s domain) to limit it.'),
       status.admins ? item('ok', `${plural(status.admins, 'owner email')} configured.`) : item('bad', 'No owners: set ADMIN_EMAILS.'),
+      status.signInSwitch && status.signInSwitch.mode === 'admins' ? item('info', 'Sign-in is paused: only admins can sign in (see Sign-in on the Overview).') : null,
       MHSCalendar.letterFixes(cal).length ? item('ok', `Day letters are set (last set on ${fmtShortDay(MHSCalendar.letterFixes(cal).slice(-1)[0].date)}).`)
         : item('warn', 'The day letter has not been set. Set it on the Calendar tab.'),
       status.secureCookies ? item('ok', 'Cookies are HTTPS-only.') : item('warn', 'PUBLIC_URL is not https, so cookies are not marked Secure. Use https in production.'),
@@ -150,6 +151,7 @@
       item('info', `Event posting: ${POSTING_NAMES[status.eventPosting]}. School time zone: ${status.tz}.`)
     ].filter(Boolean);
     // problems only when something is wrong; everything is under "Site settings"
+    renderSignIn();
     const problems = items.filter((i) => i.level === 'bad' || i.level === 'warn');
     $('problems-card').hidden = !problems.length;
     fill($('problems'), problems.map((i) => i.el.cloneNode(true)));
@@ -200,6 +202,36 @@
     fill($('queue'), rows.length ? rows : h('p', { class: 'muted small' }, 'Nothing waiting. 🎉'));
   }
   async function reloadStatus() { status = await api('GET', '/api/admin/status'); renderSetup(); }
+
+  // Sign-in switches: pause (admins only) and back on, any admin; lock for everyone (only the owner
+  // can undo that, on the server).
+  function renderSignIn() {
+    const s = status.signInSwitch || { mode: 'open' };
+    const when = s.changedAt ? ` Changed ${new Date(s.changedAt).toLocaleString()}${s.changedBy ? ` by ${s.changedBy}` : ''}.` : '';
+    $('signin-state').textContent = s.mode === 'admins'
+      ? `Paused: only admins can sign in. Everyone else was signed out and can't sign in until an admin turns sign-in back on.${when}`
+      : s.mode === 'locked' ? 'Locked for everyone. Only the site owner can unlock it, on the server.'
+      : `Open: everyone who is allowed to can sign in.${when}`;
+    $('signin-toggle').textContent = s.mode === 'admins' ? 'Turn sign-in back on for everyone' : 'Pause sign-in (admins only)';
+    $('signin-toggle').hidden = s.mode === 'locked';
+  }
+  $('signin-toggle').addEventListener('click', (e) => {
+    const pause = (status.signInSwitch || {}).mode !== 'admins';
+    if (!confirm(pause
+      ? 'Pause sign-in? Everyone who is not an admin is signed out right away and can\'t sign in until an admin turns it back on.'
+      : 'Turn sign-in back on for everyone?')) return;
+    busy(e.currentTarget, async () => {
+      await api('PUT', '/api/admin/sign-in', { mode: pause ? 'admins' : 'open' });
+      await reloadStatus();
+      toast(pause ? 'Sign-in paused: only admins can sign in now' : 'Sign-in is back on for everyone');
+    });
+  });
+  $('signin-lock').addEventListener('click', (e) => {
+    const typed = prompt('Lock sign-in for everyone?\n\nThis signs out EVERYONE right away, admins included, and closes this admin panel. Only the site owner can undo it, on the server.\n\nType LOCK to lock sign-in.');
+    if (typed === null) return;
+    if (typed.trim() !== 'LOCK') { toast('Not locked: type LOCK to lock sign-in'); return; }
+    busy(e.currentTarget, async () => { await api('POST', '/api/admin/sign-in/lock', { confirm: 'LOCK' }); location.reload(); });
+  });
   // Visitors: today, the last 7 days, and a bar for each of the last 30 (src/visits.js)
   async function renderVisits() {
     const { days } = await api('GET', '/api/admin/visits');
