@@ -1,5 +1,13 @@
 # Changelog
 
+## [3.4.0](https://github.com/mhstoday/MHS-Today/compare/v3.3.3...v3.4.0) (2026-12-20)
+
+
+### Features
+
+* send admin alerts to a chat webhook and make every alert say what to do next ([24181d9](https://github.com/mhstoday/MHS-Today/commit/24181d9f1e32a79a28f1f4c86bde01c55fe6f78a))
+* send admin alerts to a chat webhook and make every alert say what to do next ([c5631bb](https://github.com/mhstoday/MHS-Today/commit/c5631bb407dd429b96ecb6007b1ffebdb1975a0d))
+
 ## [3.3.3](https://github.com/mhstoday/MHS-Today/compare/v3.3.2...v3.3.3) (2026-12-20)
 
 
