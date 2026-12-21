@@ -1382,6 +1382,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   const APP_STATE = 'app.'; // marks a sign-in the phone app started (see authStart)
   const APP_STATE_RE = /^app\.[A-Za-z0-9_-]{16,64}$/;
   const APP_CALLBACK = 'mhstoday://auth/google/callback'; // the phone app's own link
+  const APP_HANDOFF = '/app-sign-in.html'; // the page that asks before Google's answer goes on to the app
   function authStart(req, res, url) {
     if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
     if (!google) return redirect(res, '/login.html?error=config');
@@ -1423,15 +1424,19 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
 
     const q = url.searchParams;
     // A sign-in the phone app started comes back in the system browser, which doesn't have the app's sign-in
-    // cookie. Nothing is checked or exchanged here: Google's answer goes to the app (mhstoday://), and the app
-    // asks this same address again with its cookie. The code alone is useless to anything else: finishing needs
-    // the cookie (state, nonce and the PKCE verifier), which only the app that started the sign-in holds.
-    if (!pending && APP_STATE_RE.test(q.get('state') || '')) {
-      const back = new URLSearchParams({ state: q.get('state') });
+    // cookie (or has an unrelated one of its own, from a sign-in someone began on the site: that one is left
+    // alone). Nothing is checked or exchanged here: Google's answer goes to the app (mhstoday://), and the app
+    // asks this same address again with its cookie. Finishing needs that cookie (state, nonce and the PKCE
+    // verifier), which only whoever started the sign-in holds.
+    // The phone can't tell us which app answers mhstoday://, so the answer is never passed on by itself: a page
+    // asks the person first (/app-sign-in.html, which reads it from the part of the address after "#", which
+    // browsers don't send anywhere). A refusal carries nothing worth having and goes straight back.
+    const appState = q.get('state') || '';
+    if (APP_STATE_RE.test(appState) && !(pending && safeEqual(appState, pending.s))) {
+      const back = new URLSearchParams({ state: appState });
       const c = q.get('code');
-      if (q.get('error')) back.set('error', q.get('error') === 'access_denied' ? 'denied' : 'failed');
-      else if (c && c.length <= 2048) back.set('code', c);
-      else back.set('error', 'failed');
+      if (!q.get('error') && c && c.length <= 2048) { back.set('code', c); return redirect(res, `${APP_HANDOFF}#${back}`); }
+      back.set('error', q.get('error') === 'access_denied' ? 'denied' : 'failed');
       return redirect(res, `${APP_CALLBACK}?${back}`);
     }
     if (q.get('error')) return fail(q.get('error') === 'access_denied' ? 'denied' : 'failed');
@@ -1543,7 +1548,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
         res.setHeader('Content-Security-Policy', SECURITY_HEADERS['Content-Security-Policy'].replace("frame-ancestors 'none'", 'frame-ancestors *'));
         res.removeHeader('X-Frame-Options');
       }
-      if (file.endsWith('.html') && !['404.html', 'offline.html'].includes(path.basename(file))) { // someone opened a page
+      if (file.endsWith('.html') && !['404.html', 'offline.html', 'app-sign-in.html'].includes(path.basename(file))) { // someone opened a page
         const viewer = currentUser(req);
         if (viewer && viewer.district) audit(`opened ${url.pathname}`, req, viewer);
         else visits.hit(req, clientIp(req), viewer && viewer.id);
