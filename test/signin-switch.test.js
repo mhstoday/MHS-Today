@@ -73,6 +73,13 @@ test('lock: everyone is signed out and refused, admins too, until the owner crea
   const ctx = await startApp({ mock });
   const boss = await as(ctx, 99, OWNER);
   const kid = await as(ctx, 3);
+  // a schedule link the student made earlier, open to anyone who has it
+  assert.equal((await boss.put('/api/admin/shares', { mode: 'on' })).status, 200);
+  await kid.put('/api/classes', { red: { name: 'English 10', teacher: 'Wienke', room: '204' } });
+  const share = await kid.post('/api/shares', { kind: 'schedule', expires: 'never' });
+  assert.equal(share.status, 200);
+  const shareToken = share.data.url.split('#t=')[1];
+  assert.equal((await ctx.client().get(`/api/share/${shareToken}`)).status, 200);
   assert.equal((await boss.post('/api/admin/sign-in/lock', {})).status, 400); // needs LOCK typed
   assert.equal((await kid.post('/api/admin/sign-in/lock', { confirm: 'LOCK' })).status, 403);
   assert.equal((await boss.post('/api/admin/sign-in/lock', { confirm: 'LOCK' })).data.mode, 'locked');
@@ -86,6 +93,10 @@ test('lock: everyone is signed out and refused, admins too, until the owner crea
   assert.equal(start.headers.get('location'), '/login.html?error=locked');
   // there is no way to undo it from the site
   assert.equal((await boss.put('/api/admin/sign-in', { mode: 'open' })).status, 401);
+  // the public share links are closed too (they answer again after the unlock), with a "try later" answer
+  const shut = await ctx.client().raw('GET', `/api/share/${shareToken}`);
+  assert.equal(shut.status, 503);
+  assert.equal(shut.headers.get('retry-after'), '3600');
   // the public pages stay up
   assert.equal((await ctx.client().raw('GET', '/index.html')).status, 200);
   assert.equal((await ctx.client().get('/api/health')).status, 200);
