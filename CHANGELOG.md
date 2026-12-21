@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.5.0](https://github.com/mhstoday/MHS-Today/compare/v3.4.1...v3.5.0) (2026-12-21)
+
+
+### Features
+
+* let the phone app sign in with Google through the system browser ([67588b4](https://github.com/mhstoday/MHS-Today/commit/67588b45d5fc350272fa6e6873a651575a9daa5d))
+* let the phone app sign in with Google through the system browser ([9ef7593](https://github.com/mhstoday/MHS-Today/commit/9ef7593c5867d22097f75cc6f886c6f0b45f939e))
+
+
+### Bug Fixes
+
+* ask on a page before a phone sign-in goes on to the app ([9517ef8](https://github.com/mhstoday/MHS-Today/commit/9517ef8bbdbedbcb4b02c066b541691912b1bf0e))
+* keep long-running weekly events on restore, and close share links during a lock ([5af62cc](https://github.com/mhstoday/MHS-Today/commit/5af62cc4a414f2ef794d23c8004af48e5b438268))
+* keep long-running weekly events on restore, and close share links during a lock ([f6e5fb4](https://github.com/mhstoday/MHS-Today/commit/f6e5fb42e7ccbacef47515b4a590c4939ab04a6a))
+
 ## [3.4.1](https://github.com/mhstoday/MHS-Today/compare/v3.4.0...v3.4.1) (2026-12-20)
 
 
