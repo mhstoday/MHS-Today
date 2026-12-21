@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#183890" />
+  <meta name="robots" content="noindex" />
+  <title>Finish signing in · MHS Today</title>
+  <link rel="icon" href="/icon-32.png" type="image/png" sizes="32x32" />
+  <link rel="apple-touch-icon" href="/app-icon-180.png" />
+  <script src="/js/theme.js"></script>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="nav"><span class="brand"><img src="/icon-167.png" alt="" width="28" height="28" />MHS Today</span></header>
+  <main class="container narrow" id="main">
+    <noscript><p class="notice">MHS Today needs JavaScript turned on to finish signing in.</p></noscript>
+    <div class="card center" id="handoff" hidden>
+      <h1>Finish signing in</h1>
+      <p>Google has checked your account. One more tap signs you in to the <strong>MHS Today app</strong> on this phone.</p>
+      <p><a class="btn" id="handoff-open" href="/login.html">Continue to the app</a></p>
+      <p class="small muted">Only continue if you just tapped "Sign in with Google" in the MHS Today app. If you didn't, close this page: nothing is signed in.</p>
+    </div>
+    <div class="card center" id="handoff-bad" hidden>
+      <h1>This sign-in didn't work</h1>
+      <p class="muted">Go back to the MHS Today app and tap "Sign in with Google" again.</p>
+    </div>
+  </main>
+  <script src="/js/pages/appsignin.js"></script>
+</body>
+</html>

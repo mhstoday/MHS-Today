@@ -194,6 +194,7 @@ State-changing requests must send `X-Requested-With: mhs` (and `Content-Type: ap
 | Route | Who | Purpose |
 |---|---|---|
 | `GET /auth/google`, `/auth/google/callback` | anyone | Sign-in |
+| `GET /auth/google?app=1` | anyone | Sign-in started by the phone app: the `state` begins `app.`. Google sends the system browser back to the callback without the app's sign-in cookie; the callback then exchanges nothing and shows `/app-sign-in.html`, which asks the person before it opens `mhstoday://auth/google/callback?code=…&state=…` (the phone can't say which app answers that link, so nothing is passed on without a tap). The app calls the callback again itself with the sign-in cookie it kept (state, nonce and PKCE verifier), which is the only way to finish. |
 | `GET /api/health` `/api/me` `/api/calendar` | anyone | Health (`{ ok: true, version }`, the running release from `package.json`; 503 once saving fails), current user + settings, calendar |
 | `GET /api/events` | signed in | Events you can see (60 a minute per person); signed out it answers 401 |
 | `POST /api/logout` | anyone | End the session |
