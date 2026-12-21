@@ -1620,6 +1620,9 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       if (onAdminHost(req)) req.mhsAdmin = await accessUser(req); // who it is, from the Access token
       if (url.pathname === '/auth/google') return authStart(req, res, url);
       if (url.pathname === '/auth/google/callback') return await authCallback(req, res, url);
+      // a lock closes the public share links as well (a schedule or to-do list without a sign-in), like the
+      // calendar links below; they answer again once it is unlocked
+      if (url.pathname.startsWith('/api/share/') && signInLocked()) { res.setHeader('Retry-After', '3600'); throw new HttpError(503, 'MHS Today is locked right now. Shared links come back when it is unlocked.'); }
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
       if (url.pathname.startsWith('/cal/')) {
         // a lock closes the private calendar links too (they show a student's classes without a sign-in);
