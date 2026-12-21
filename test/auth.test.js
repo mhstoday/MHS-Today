@@ -379,3 +379,53 @@ test('test accounts: an owner lists outside Google accounts that may sign in pas
   assert.equal((await ctx.client().signIn(mock, guest)).headers.get('location'), '/login.html?error=domain');
   assert.equal(await hd('/auth/google?tester=1'), 'school.test');
 });
+
+test('a sign-in the phone app started is handed back to the app, and only the app can finish it', async () => {
+  const ctx = await startApp({ mock });
+  const app = ctx.client();
+  const start = await app.raw('GET', '/auth/google?app=1');
+  const loc = new URL(start.headers.get('location'));
+  const state = loc.searchParams.get('state');
+  assert.match(state, /^app\.[A-Za-z0-9_-]{16,64}$/);
+  // Google sends the system browser (no sign-in cookie) back: the answer goes on to the app, nothing is exchanged
+  const browser = ctx.client();
+  const back = await browser.raw('GET', `/auth/google/callback?code=abc123&state=${encodeURIComponent(state)}`);
+  assert.equal(back.status, 302);
+  const to = new URL(back.headers.get('location'));
+  assert.equal(to.protocol, 'mhstoday:');
+  assert.equal(`${to.host}${to.pathname}`, 'auth/google/callback');
+  assert.equal(to.searchParams.get('code'), 'abc123');
+  assert.equal(to.searchParams.get('state'), state);
+  assert.equal(back.headers.getSetCookie().filter((x) => x.startsWith('mhs_sid=')).length, 0, 'no session for the browser');
+  assert.equal((await browser.get('/api/me')).data.user, null);
+  // a refusal goes back to the app too
+  const no = await ctx.client().raw('GET', `/auth/google/callback?error=access_denied&state=${encodeURIComponent(state)}`);
+  assert.equal(new URL(no.headers.get('location')).searchParams.get('error'), 'denied');
+  // an ordinary (browser) sign-in with no cookie is still refused, and so is a made-up or odd app state
+  assert.equal((await ctx.client().raw('GET', '/auth/google/callback?code=abc&state=zzzzzzzzzzzzzzzzzzzzzz')).headers.get('location'), '/login.html?error=state');
+  for (const bad of ['app.', 'app.short', 'app.aaaaaaaaaaaaaaaaaaaaaa%0d%0aX:1', 'app.aaaaaaaaaaaaaaaaaaaaaa/../x', 'APP.aaaaaaaaaaaaaaaaaaaaaa'])
+    assert.equal((await ctx.client().raw('GET', `/auth/google/callback?code=abc&state=${bad}`)).headers.get('location'), '/login.html?error=state', bad);
+  // another client with its own sign-in cookie can't finish the app's sign-in with the app's state
+  const other = ctx.client(); await other.raw('GET', '/auth/google?app=1');
+  assert.equal((await other.raw('GET', `/auth/google/callback?code=abc123&state=${encodeURIComponent(state)}`)).headers.get('location'), '/login.html?error=state');
+  await ctx.close();
+});
+
+test('the phone app finishes its own sign-in with its cookie and gets a session', async () => {
+  const ctx = await startApp({ mock });
+  mock.identity = { sub: 'sub-7', email: 'app@school.test', email_verified: true, given_name: 'App', family_name: 'User', hd: 'school.test' };
+  const app = ctx.client();
+  const start = await app.raw('GET', '/auth/google?app=1');
+  const toGoogle = await fetch(start.headers.get('location'), { redirect: 'manual' });
+  const cb = new URL(toGoogle.headers.get('location'));
+  // the system browser is sent on to the app...
+  const handed = new URL((await ctx.client().raw('GET', cb.pathname + cb.search)).headers.get('location'));
+  assert.equal(handed.protocol, 'mhstoday:');
+  // ...and the app asks the same address with its own cookie
+  const res = await app.raw('GET', `/auth/google/callback?code=${encodeURIComponent(handed.searchParams.get('code'))}&state=${encodeURIComponent(handed.searchParams.get('state'))}`);
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.get('location'), '/index.html');
+  assert.ok(res.headers.getSetCookie().some((x) => x.startsWith('mhs_sid=')));
+  assert.ok((await app.get('/api/me')).data.user);
+  await ctx.close();
+});

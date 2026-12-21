@@ -1379,6 +1379,9 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   }
 
   // ---------- Google sign-in ----------
+  const APP_STATE = 'app.'; // marks a sign-in the phone app started (see authStart)
+  const APP_STATE_RE = /^app\.[A-Za-z0-9_-]{16,64}$/;
+  const APP_CALLBACK = 'mhstoday://auth/google/callback'; // the phone app's own link
   function authStart(req, res, url) {
     if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
     if (!google) return redirect(res, '/login.html?error=config');
@@ -1391,8 +1394,11 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     if (forTasks && !me) return redirect(res, '/login.html?next=classwork.html');
     if (forTasks && me.role === 'teacher') return redirect(res, '/classwork.html'); // Assignments is for students
     const pkce = newPkce();
+    // ?app=1: the MHS Today phone app started this sign-in (it keeps the sign-in cookie itself and opens Google's
+    // page in the system browser). The state is marked so the callback can hand Google's answer back to the app.
+    const forApp = !forTasks && url.searchParams.get('app') === '1';
     const pending = {
-      s: crypto.randomBytes(16).toString('base64url'), n: crypto.randomBytes(16).toString('base64url'),
+      s: (forApp ? APP_STATE : '') + crypto.randomBytes(16).toString('base64url'), n: crypto.randomBytes(16).toString('base64url'),
       v: pkce.verifier, next: forTasks ? '/classwork.html' : safeNext(url.searchParams.get('next')), exp: Date.now() + 10 * 60e3,
       ...(forTasks ? { purpose: 'tasks', uid: me.id } : {})
     };
@@ -1416,6 +1422,18 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     if (!limiter.hit(`auth:${clientIp(req)}`, 300, 60e3)) return fail('busy');
 
     const q = url.searchParams;
+    // A sign-in the phone app started comes back in the system browser, which doesn't have the app's sign-in
+    // cookie. Nothing is checked or exchanged here: Google's answer goes to the app (mhstoday://), and the app
+    // asks this same address again with its cookie. The code alone is useless to anything else: finishing needs
+    // the cookie (state, nonce and the PKCE verifier), which only the app that started the sign-in holds.
+    if (!pending && APP_STATE_RE.test(q.get('state') || '')) {
+      const back = new URLSearchParams({ state: q.get('state') });
+      const c = q.get('code');
+      if (q.get('error')) back.set('error', q.get('error') === 'access_denied' ? 'denied' : 'failed');
+      else if (c && c.length <= 2048) back.set('code', c);
+      else back.set('error', 'failed');
+      return redirect(res, `${APP_CALLBACK}?${back}`);
+    }
     if (q.get('error')) return fail(q.get('error') === 'access_denied' ? 'denied' : 'failed');
     const code = q.get('code');
     // The cookie ties this callback to the browser that started the sign-in (stops login CSRF).
