@@ -14,13 +14,18 @@
   const pickRole = me.role === null;
   $('role-pick').hidden = !pickRole;
   const role = () => { const r = document.querySelector('input[name="role"]:checked'); return r ? r.value : null; };
-  // a new student also picks whether name search finds them (off unless they turn it on)
+  // a new student also picks whether name search finds them (off unless they turn it on). Its line
+  // keeps its space (invisible) until Student is picked, so "I agree" below it never moves under a tap.
+  $('search-pick').hidden = !pickRole;
   const sync = () => {
-    $('search-pick').hidden = !pickRole || role() !== 'student';
+    const student = pickRole && role() === 'student';
+    $('search-pick').classList.toggle('held', !student);
+    $('search-box').disabled = !student;
     $('agree-btn').disabled = !$('agree-box').checked || (pickRole && !role());
   };
   $('agree-box').addEventListener('change', sync);
   for (const r of document.querySelectorAll('input[name="role"]')) r.addEventListener('change', sync);
+  sync();
   $('agree-btn').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     await api('POST', '/api/me/agree', { version: me.termsVersion, ...(pickRole ? { role: role() } : {}), ...(pickRole && role() === 'student' ? { searchable: $('search-box').checked } : {}) });
     const next = params.get('next');

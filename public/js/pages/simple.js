@@ -97,6 +97,13 @@
     return out;
   }
 
+  // "Hour 4 (+ Lunch) – Spanish 2": on a narrow screen the class name moves to the next line whole,
+  // instead of leaving its last word ("2") alone there
+  function keepName(name) {
+    const i = name.indexOf(' – ');
+    return i < 0 ? name : [name.slice(0, i + 3), h('span', { class: 'sm-keep' }, name.slice(i + 3))];
+  }
+
   // The day's blocks; rebuilt only when the day (or your classes) change, then just re-marked.
   function paintSchedule(st) {
     const list = $('sm-schedule');
@@ -114,7 +121,7 @@
           h('span', { class: 'sm-s-name' }, `${l} Lunch`, lunch ? null : h('small', null, ' · if it\'s yours'))));
       fill(list, (SCHEDULES[st.day.scheduleType] || SCHEDULES.daily).periods.flatMap((p) => [h('li', { dataset: { start: p.start, end: p.end } },
         h('span', { class: 'sm-s-time' }, `${fmtTime(p.start)} – ${fmtTime(p.end)}`),
-        h('span', { class: 'sm-s-name' }, periodName(st.day, p),
+        h('span', { class: 'sm-s-name' }, keepName(periodName(st.day, p)),
           p.note ? h('small', null, ` · ${p.note.text} until ${fmtTime(p.note.end)}`) : null)),
       ...(MHSBell.isLunchPeriod(st.day.scheduleType, p) ? lunchRows() : [])]));
     }
@@ -216,9 +223,14 @@
   async function load() {
     try {
       const [info, me] = await Promise.all([loadCalendar(true), getMe().catch(() => ({ user: null }))]);
-      const user = me.user;
-      // your own classes when signed in (a box on another site usually isn't, so it shows the school's)
-      const classes = user && !user.mustAgree ? await api('GET', '/api/classes').catch(() => ({})) : {};
+      let user = me.user;
+      // your own classes when signed in (a box on another site usually isn't, so it shows the school's).
+      // If the session has ended (it ran out, or sign-in was paused) the screen stays here and shows the
+      // school bell schedule: nobody may be at the screen to sign in again.
+      const classes = user && !user.mustAgree ? await api('GET', '/api/classes', undefined, { stay: true }).catch((e) => {
+        if (e.status === 401) { forgetMe(); user = null; }
+        return {};
+      }) : {};
       Object.assign(S, { info, classes });
       $('sm-hint').textContent = user
         ? 'Showing your classes (only you see them). Anyone not signed in sees the school bell schedule.'
