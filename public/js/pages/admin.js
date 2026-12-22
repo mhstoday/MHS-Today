@@ -241,7 +241,8 @@
     const { days } = await api('GET', '/api/admin/visits');
     const last = days[days.length - 1];
     const week = days.slice(-7);
-    const avg = Math.round(week.reduce((a, d) => a + d.visitors, 0) / week.length);
+    const mean = week.reduce((a, d) => a + d.visitors, 0) / week.length;
+    const avg = mean > 0 && mean < 10 ? mean.toFixed(1) : Math.round(mean); // 1 visitor in a week is 0.1 a day, not 0
     const top = Math.max(1, ...days.map((d) => d.visitors));
     const short = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
     fill($('visits'),
