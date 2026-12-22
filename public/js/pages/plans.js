@@ -221,7 +221,7 @@
     const init = S.plans[k] || blank();
     const aria = `${label}: `;
     const box = h('textarea', { rows: opts.menu ? '5' : '3', maxlength: '600', 'aria-label': `${aria}plan for ${fmtLongDay(d)}`, placeholder: "What's the class doing?", title: 'For example: Quiz on chapter 3, then start Unit 4' });
-    const titleBox = h('input', { type: 'text', class: 'plan-titlebox', maxlength: '100', 'aria-label': `${aria}title`, placeholder: 'Title (optional), like "Fractions on a number line"' });
+    const titleBox = h('input', { type: 'text', class: 'plan-titlebox', maxlength: '100', 'aria-label': `${aria}title`, placeholder: window.matchMedia('(max-width: 600px)').matches ? 'Title (optional)' : 'Title (optional), like "Fractions on a number line"' }); // the long hint is cut off in a phone-width box
     const lockBox = h('input', { type: 'checkbox', 'aria-label': `${aria}lock this plan to this day` });
     const privBox = h('input', { type: 'checkbox', 'aria-label': `${aria}hide from students` });
     const extras = h('fieldset', { class: 'plain plan-extras' }, h('legend', { class: 'small' }, 'Extras'),
