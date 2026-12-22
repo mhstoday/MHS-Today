@@ -63,3 +63,51 @@ test('admin: a reply being typed survives a redraw, and owners are not offered t
 test('offline: the home page falls back to the saved Today page', () => {
   assert.match(read('sw.js'), /index\.html/);
 });
+
+test('a mistyped ?date= or ?day= (like 2026-02-30) is ignored, not a broken page', () => {
+  for (const [file, param] of [['js/pages/index.js', 'asked'], ['js/pages/calendar.js', "q.get('day')"]]) {
+    const js = read(file);
+    assert.ok(js.includes(`MHSCalendar.parseDate(${param}) !== null`), `${file} checks the day is real`);
+    assert.doesNotMatch(js, /isNaN\(utcDate\(/, `${file}: new Date(null) is a valid date, so isNaN never catches a bad day`);
+  }
+});
+
+test('Simple mode stays on its screen when the session ends, and shows the school schedule', () => {
+  const app = read('js/app.js');
+  assert.match(app, /async function api\(method, url, body, opts = \{\}\)/);
+  assert.match(app, /res\.status === 401 && !opts\.stay\) goToLogin\(\)/);
+  assert.match(app, /function forgetMe\(\) \{ mePromise = null; \}/);
+  const simple = read('js/pages/simple.js');
+  assert.match(simple, /api\('GET', '\/api\/classes', undefined, \{ stay: true \}\)/);
+  assert.match(simple, /e\.status === 401\) \{ forgetMe\(\); user = null; \}/);
+});
+
+test('paused sign-in explains itself instead of leading into dead ends', () => {
+  const login = read('js/pages/login.js');
+  assert.match(login, /signInMode === 'admins'\) \{[\s\S]*?contact@mhstoday\.com[\s\S]*?\$\('tester-line'\)\.hidden = true;/);
+  const index = read('js/pages/index.js');
+  assert.match(index, /const signInOff = \(\) =>/);
+  assert.match(index, /for \(const id of \['menu-more', 'events-more', 'school-cal-more'\]\) \$\(id\)\.hidden = !!signInOff\(\)/);
+  const html = read('index.html');
+  for (const id of ['menu-more', 'events-more', 'school-cal-more']) assert.ok(html.includes(`id="${id}"`), id);
+});
+
+test('first sign-in: the name-search line keeps its place, so "I agree" never moves under a tap', () => {
+  const terms = read('js/pages/terms.js');
+  assert.match(terms, /\$\('search-pick'\)\.hidden = !pickRole;/);
+  assert.match(terms, /classList\.toggle\('held', !student\)/);
+  assert.match(terms, /\$\('search-box'\)\.disabled = !student;/);
+  assert.match(css, /\.held \{ visibility: hidden; \}/);
+  const html = read('terms.html');
+  assert.ok(html.indexOf('id="search-pick"') < html.indexOf('id="agree-box"'));
+});
+
+test('phones: the audit log is cards, the rotation fits, the profile tabs are pills, and the logo shows on the header', () => {
+  assert.match(css, /@media \(max-width: 600px\) \{\s*\.audit-table \{ min-width: 0; \}/);
+  const admin = read('js/pages/admin.js');
+  for (const label of ['When', 'Who', 'What', 'Details']) assert.ok(admin.includes(`'data-label': '${label}'`), label);
+  assert.match(css, /\.rotation-table \{ min-width: 0; font-size: 0\.7rem; \}/);
+  assert.match(css, /\.subtabs a\.active \{ background: var\(--primary\)/);
+  assert.match(css, /\.nav \.brand img \{[^}]*background: #fff/);
+  for (const page of ['404.html', 'offline.html']) assert.match(read(page), /<footer class="site-footer">/, `${page} has the footer`);
+});

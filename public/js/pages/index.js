@@ -16,6 +16,9 @@
     return { cal, now, todayInfo, viewDate, view: viewDate ? dayInfo(cal, viewDate) : null, isToday: viewDate === now.date };
   }
 
+  // Signed out while nobody but admins can sign in (paused), nobody can (locked), or sign-in isn't set up:
+  // the sign-in-only links would only end on the sign-in page, so the page says why instead.
+  const signInOff = () => (S.me ? null : siteConfig.signIn === false ? 'isn\'t set up yet' : siteConfig.signInMode === 'admins' ? 'is paused right now' : siteConfig.signInMode === 'locked' ? 'is turned off right now' : null);
   const noSchoolText = (d) => (d.reason === 'weekend' ? 'Weekend' : 'No school') + (d.label ? ` – ${d.label}` : '');
   function listNames(names) {
     return names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`;
@@ -39,11 +42,12 @@
       ? [v.dayLetter ? h('span', { class: 'badge blue' }, `Day ${v.dayLetter}`) : h('span', { class: 'badge muted' }, 'Day ?'), ' ' + scheduleTitle(v.scheduleType)]
       : noSchoolText(v);
     const notes = [];
+    const after = []; // long notes go under the day buttons, so Previous and Next stay by the date
     if (!m.todayInfo.schoolDay && m.viewDate !== m.now.date) {
       notes.push(h('p', { class: 'notice' }, `${noSchoolText(m.todayInfo)} today. Showing the next school day.`));
     }
     if (S.me && S.me.teacherPending) {
-      notes.push(h('div', { class: 'notice', id: 'teacher-waiting' },
+      after.push(h('div', { class: 'notice day-after', id: 'teacher-waiting' },
         h('p', null, h('strong', null, 'Your teacher account is waiting for an MHS Today admin to approve it.'), ' The admins (the people who run the site) check that each new teacher account is really staff. There is nothing else you need to do.'),
         h('p', null, 'Meanwhile you can set up ', h('a', { href: 'schedule.html' }, 'the classes you teach'), '. Lesson plans and advising groups open once you\'re approved: this page will say so. Waiting a while? ',
           h('a', { href: 'feedback.html' }, 'Send the admins a note'), '.')));
@@ -84,7 +88,8 @@
         prev ? h('button', { class: 'btn secondary small', type: 'button', 'data-nav': 'prev', 'aria-label': 'Previous school day', onclick: () => go(prev, 'prev') }, '← Previous') : null,
         next ? h('button', { class: 'btn secondary small', type: 'button', 'data-nav': 'next', 'aria-label': 'Next school day', onclick: () => go(next, 'next') }, 'Next →') : null,
         S.viewDate ? h('button', { class: 'btn small', type: 'button', 'data-nav': 'back', onclick: () => go(null, 'back') }, 'Back to today') : null,
-        h('a', { class: 'small simple-open-btn', href: '/simple', title: 'A big clock and the time left. Bookmark it, put it on a screen, or embed it.' }, 'Simple mode'))
+        h('a', { class: 'small simple-open-btn', href: '/simple', title: 'A big clock and the time left. Bookmark it, put it on a screen, or embed it.' }, 'Simple mode')),
+      after
     );
   }
 
@@ -150,6 +155,7 @@
     if (!note.hidden) {
       fill(note, S.me
         ? h('span', null, 'Add your classes on ', h('a', { href: 'schedule.html' }, 'My classes'), ' to see them here.')
+        : signInOff() ? h('span', null, `This is the school bell schedule. Sign-in ${signInOff()}, so your own classes can't be shown (`, h('a', { href: 'login.html' }, 'more'), ').')
         : h('span', null, h('a', { href: 'login.html' }, 'Sign in with Google'), ' to see your own classes here.'));
     }
     const schedule = SCHEDULES[m.view.scheduleType] || SCHEDULES.daily;
@@ -296,6 +302,7 @@
 
   function renderEvents(m) {
     const box = clear($('events-preview'));
+    if (!S.me && signInOff()) { add(box, h('p', { class: 'muted' }, `Events are for signed-in students, and sign-in ${signInOff()}.`)); return; }
     if (!S.me) { add(box, h('p', { class: 'muted' }, h('a', { href: 'login.html' }, 'Sign in'), ' with your school account to see events.')); return; }
     const upcoming = S.events.filter((e) => eventEnd(e) >= m.now.date).slice(0, 5); // the server sends them in date order; multi-day ones stay until they end
     if (!upcoming.length) { add(box, h('p', { class: 'muted' }, 'Nothing coming up.')); return; }
@@ -394,6 +401,7 @@
 
   function renderAll() {
     const m = model();
+    for (const id of ['menu-more', 'events-more', 'school-cal-more']) $(id).hidden = !!signInOff(); // they need a sign-in
     renderHead(m);
     renderSetup();
     renderTable(m);
@@ -464,7 +472,7 @@
   }
 
   { const asked = new URLSearchParams(location.search).get('date') || '';
-    if (/^\d{4}-\d\d-\d\d$/.test(asked) && !isNaN(utcDate(asked))) S.viewDate = asked; }
+    if (MHSCalendar.parseDate(asked) !== null) S.viewDate = asked; } // a real day (not 2026-02-30)
   load();
   // Nothing runs while the tab is hidden (Chromebooks keep many tabs open); coming back catches up.
   setInterval(() => { if (!document.hidden) tick(); }, 15000);
