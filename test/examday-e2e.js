@@ -85,7 +85,7 @@ async function examDayE2e({ browser, mock, step, shots }) {
 
     // the teacher (Yellow: English 10, Red: English 11): English 10 meets today at the exam's time, English 11 doesn't
     const tp = await mk('exam teacher', 'teacher');
-    await tp.goto(`${base}/plans.html?view=week&date=${today}`); await tp.waitForSelector('.plan-day');
+    await tp.goto(`${base}/plans.html?view=days&date=${today}`); await tp.waitForSelector('.plan-day');
     const day = (await tp.locator('.plan-day.today').innerText()).replace(/\s+/g, ' ');
     assert.match(day, /Yellow exam · English 10/);
     assert.match(day, /9:10 AM – 10:40 AM/);

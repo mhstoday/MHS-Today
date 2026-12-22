@@ -62,7 +62,7 @@ async function walkthrough({ browser, mock, step }) {
     await signUp(t, 'teacher');
     await t.page.goto(`${base}/index.html`);
     await t.page.waitForSelector('.notice:has-text("waiting for an MHS Today admin")');
-    await t.page.goto(`${base}/plans.html?view=week`);
+    await t.page.goto(`${base}/plans.html?view=days`);
     await t.page.waitForSelector('#plans .notice:has-text("waiting for an MHS Today admin")');
     assert.equal(await t.page.locator('#plans textarea').count(), 0, 'no plans before approval');
 
@@ -76,7 +76,7 @@ async function walkthrough({ browser, mock, step }) {
     step('walkthrough: a new teacher signs up, sees why plans are locked, and is approved from Admin → Overview');
 
     // ---------------------------------------------------------------- classes, then a week of plans
-    await t.page.goto(`${base}/plans.html?view=week`);
+    await t.page.goto(`${base}/plans.html?view=days`);
     await t.page.locator('#plans a[href="schedule.html"]').click(); // "add your classes first"
     await t.page.waitForSelector('[data-block="yellow"][data-field="name"]');
     // Biology in Yellow (Days A, C, D) and Pink (Days A, B, C): both meet on Monday (Day A)
@@ -84,7 +84,7 @@ async function walkthrough({ browser, mock, step }) {
     await t.page.fill('[data-block="pink"][data-field="name"]', 'Biology');
     await t.page.click('#save-btn');
     await t.page.waitForSelector('.toast:has-text("Schedule saved")');
-    await t.page.goto(`${base}/plans.html?view=week&date=${monday}`);
+    await t.page.goto(`${base}/plans.html?view=days&date=${monday}`);
     await t.page.waitForSelector('.plan-day textarea');
     // Days shows one day; › steps through the school week
     const day = t.page.locator('.plan-day');
@@ -92,7 +92,7 @@ async function walkthrough({ browser, mock, step }) {
     const planText = (d) => `Biology ${d}: lab ${week.indexOf(d) + 1}`;
     let expected = 0;
     for (const d of week) {
-      await t.page.goto(`${base}/plans.html?view=week&day=${d}`);
+      await t.page.goto(`${base}/plans.html?view=days&day=${d}`);
       await t.page.waitForSelector('.plan-day');
       const box = day.locator('textarea').first();
       if (!(await box.count())) continue;
@@ -102,7 +102,7 @@ async function walkthrough({ browser, mock, step }) {
       await t.page.waitForFunction(([from, to, n]) => fetch(`/api/plans?from=${from}&to=${to}`).then((r) => r.json()).then((p) => p.length >= n),
         [monday, week[4], expected], { timeout: 10000, polling: 200 });
     }
-    await t.page.goto(`${base}/plans.html?view=week&day=${monday}`);
+    await t.page.goto(`${base}/plans.html?view=days&day=${monday}`);
     await t.page.waitForSelector('.plan-day textarea');
     const days = { nth: () => day };
     assert.ok(expected >= 4, `Biology meets at least four days this week (${expected})`);

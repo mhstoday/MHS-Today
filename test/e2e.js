@@ -605,7 +605,7 @@ const step = (m) => console.log('•', m);
     }
     await dayOn(label).waitFor();
   };
-  await tea.page.goto(base + '/plans.html?view=week&day=2026-09-28'); await tea.page.waitForSelector('.plan-day textarea');
+  await tea.page.goto(base + '/plans.html?view=days&day=2026-09-28'); await tea.page.waitForSelector('.plan-day textarea');
   assert.equal(await tea.page.locator('.plan-day').count(), 1, 'Days shows one day');
   assert.equal(await text(tea.page, '#range-title'), 'Monday, September 28');
   await tea.page.locator('.plan-day textarea').first().fill('Lathe safety quiz');
@@ -771,13 +771,13 @@ const step = (m) => console.log('•', m);
     await tea.page.keyboard.press('Escape');
     await tea.page.waitForFunction(() => !document.querySelector('dialog'));
     await tea.page.evaluate(() => fetch('/api/plans/bulk', { method: 'POST', headers: { 'X-Requested-With': 'mhs', 'Content-Type': 'application/json' }, body: JSON.stringify({ plans: [{ block: 'red', date: '2026-10-01', text: '' }, { block: 'red', date: '2026-10-02', text: '' }] }) }));
-    await tea.page.goto(base + '/plans.html?view=week'); await tea.page.waitForSelector('.plan-day textarea'); // the days view for the steps below
+    await tea.page.goto(base + '/plans.html?view=days'); await tea.page.waitForSelector('.plan-day textarea'); // the days view for the steps below
     step('lesson plans: week grid, pop-up editor, steps reorder, day templates; Google buttons only when on');
   }
   // a plan for a day the class doesn't meet (Tue: Day C has no Red): said plainly, and can be removed
   const put = (u, url, body) => u.page.evaluate(([x, b]) => fetch(x, { method: 'PUT', headers: { 'X-Requested-With': 'mhs', 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()), [url, body]);
   await put(tea, '/api/plans', { block: 'red', date: '2026-09-29', text: 'Stray plan' });
-  await tea.page.goto(base + '/plans.html?view=week&day=2026-09-29'); await tea.page.waitForSelector('.plan-day .plan-unseen');
+  await tea.page.goto(base + '/plans.html?view=days&day=2026-09-29'); await tea.page.waitForSelector('.plan-day .plan-unseen');
   assert.match(await text(tea.page, '.plan-day[aria-label="Tuesday, September 29"] .plan-unseen'), /Students won't see your Machine Tool I plan for Tue, Sep 29: the class doesn't meet that day \(the school calendar changed\)/);
   assert.match(await text(tea.page, '#plan-status'), /1 plan students won't see \(the calendar changed; the Week view shows where\)/, 'said at the top too');
   assert.equal((await mo.page.evaluate(() => fetch('/api/plans?from=2026-09-29&to=2026-09-29').then((r) => r.json()))).length, 0, 'and indeed the student does not get it');
@@ -791,13 +791,13 @@ const step = (m) => console.log('•', m);
   const moved = await tea.page.evaluate(() => fetch('/api/plans?from=2026-09-29&to=2026-10-01').then((r) => r.json()));
   assert.deepEqual(moved.filter((x) => x.text === 'Stray plan').map((x) => x.date), ['2026-10-01'], 'moved, not copied');
   await put(tea, '/api/plans', { block: 'red', date: '2026-10-01', text: '' });
-  await tea.page.goto(base + '/plans.html?view=week'); await tea.page.waitForSelector('.plan-day textarea');
+  await tea.page.goto(base + '/plans.html?view=days'); await tea.page.waitForSelector('.plan-day textarea');
   // next week (a break, then early release): "Copy last week" fills the empty boxes, class by class
   await stepTo('Friday, October 2');
   await tea.page.click('#range-next'); // › passes over the weekend and the break
   await tea.page.waitForFunction(() => !/October 2/.test(document.querySelector('#range-title').textContent));
   assert.notEqual(await text(tea.page, '#range-title'), 'Monday, October 5', 'a day off is passed over');
-  await tea.page.goto(base + '/plans.html?view=week&day=2026-10-05'); await tea.page.waitForSelector('.plan-day');
+  await tea.page.goto(base + '/plans.html?view=days&day=2026-10-05'); await tea.page.waitForSelector('.plan-day');
   assert.match(await text(tea.page, '.plan-day[aria-label="Monday, October 5"]'), /No school: Fall break/, 'a link to a day off still opens it');
   await stepTo('Friday, October 9'); await tea.page.waitForSelector('.plan-day[aria-label="Friday, October 9"] textarea');
   assert.equal(await text(tea.page, '.plan-day[aria-label="Friday, October 9"] .day-kind'), 'Early release');
@@ -834,7 +834,7 @@ const step = (m) => console.log('•', m);
   step('teacher: Calendar page with their own plans, groups and days off');
   // the teacher's advisory gets a plan box on advisory days, and their advisory students see it
   await call(tea, 'PUT', '/api/classes', { red: { name: 'Machine Tool I' }, advisory: { name: 'Advisory' } });
-  await tea.page.goto(base + '/plans.html?view=week&date=2026-09-30');
+  await tea.page.goto(base + '/plans.html?view=days&date=2026-09-30');
   const advBox = tea.page.locator('.plan-day[aria-label="Wednesday, September 30"] textarea[aria-label^="Advisory"]');
   await advBox.waitFor();
   assert.match(await text(tea.page, '.plan-day[aria-label="Wednesday, September 30"]'), /Hour 2 · Machine Tool I[\s\S]*Advisory[\s\S]*10:36 AM – 11:06 AM/, 'in time order, with its time');
@@ -847,7 +847,7 @@ const step = (m) => console.log('•', m);
   step('teacher: Advisory planned on advisory days, seen by their advisory students');
   // a brand-new class: once its first plan saves, the next empty box offers "Copy from last class" (no reload)
   await call(tea, 'PUT', '/api/classes', { red: { name: 'Machine Tool I' }, pink: { name: 'Welding' }, advisory: { name: 'Advisory' } });
-  await tea.page.goto(base + '/plans.html?view=week&date=2026-10-14');
+  await tea.page.goto(base + '/plans.html?view=days&date=2026-10-14');
   const weld = (day) => tea.page.locator(`.plan-day[aria-label="${day}"] .pd-class:has(textarea[aria-label^="Hour 3 · Welding"])`);
   await stepTo('Thursday, October 15');
   await weld('Thursday, October 15').locator('textarea').waitFor();
@@ -860,9 +860,9 @@ const step = (m) => console.log('•', m);
   step('lesson plans: "Copy from last class" shows up on later boxes as soon as an earlier plan saves');
   // phone: the reach badge and the plan links are big enough to tap, and the links are small text
   await tea.page.setViewportSize({ width: 390, height: 844 });
-  await tea.page.goto(base + '/plans.html?view=week'); await tea.page.waitForSelector('.reach-badge');
+  await tea.page.goto(base + '/plans.html?view=days'); await tea.page.waitForSelector('.reach-badge');
   assert.ok((await tea.page.locator('.reach-badge').first().boundingBox()).height >= 24, 'reach badge at least 24 px tall');
-  await tea.page.goto(base + '/plans.html?view=week&day=2026-10-14'); await tea.page.waitForSelector('.plan-day[aria-label="Wednesday, October 14"] textarea');
+  await tea.page.goto(base + '/plans.html?view=days&day=2026-10-14'); await tea.page.waitForSelector('.plan-day[aria-label="Wednesday, October 14"] textarea');
   const copyLink = tea.page.locator('.plan-day[aria-label="Wednesday, October 14"] button:has-text("Copy from last class")').first();
   assert.ok((await copyLink.boundingBox()).height >= 24);
   assert.equal(await copyLink.evaluate((el) => getComputedStyle(el).fontSize), '14px');
