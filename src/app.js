@@ -81,10 +81,18 @@ const MIME = {
 // Text files and JSON are sent compressed (Brotli or gzip, whichever the browser takes): the pages are
 // about a third of the size on a slow school connection.
 const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.txt', '.webmanifest']);
+// The header is split, not matched with one regex: that backtracked quadratically on long runs of spaces,
+// on every request before any sign-in. Real headers are short; anything past 256 characters is ignored.
 function pickEncoding(req) {
-  const accept = String(req.headers['accept-encoding'] || '').toLowerCase();
-  const takes = (name) => new RegExp(`(^|,)\\s*${name}\\s*(;\\s*q=(?!0(\\.0*)?\\s*(,|$))[^,]*)?\\s*(,|$)`).test(accept);
-  return takes('br') ? 'br' : takes('gzip') ? 'gzip' : null;
+  const accept = String(req.headers['accept-encoding'] || '').slice(0, 256).toLowerCase();
+  const taken = new Set();
+  for (const part of accept.split(',')) {
+    const [name, ...params] = part.split(';').map((s) => s.trim());
+    const q = params.find((p) => p.startsWith('q='));
+    if (q && !(Number(q.slice(2).trim()) > 0)) continue; // q=0 (or garbage) means "not this one"
+    taken.add(name);
+  }
+  return taken.has('br') ? 'br' : taken.has('gzip') ? 'gzip' : null;
 }
 
 function createApp(config, { log = (...a) => console.log(new Date().toISOString(), ...a), fetchFn, sendMail } = {}) {
@@ -340,7 +348,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   const resetFields = (u) => ({ name: nameFrom(u.givenName, u.familyName), grade: null, bio: '', pronouns: '', interests: [], avatar: avatars.clean(null) });
   // Everyone agrees to the Privacy & Terms page before using the site; a new version asks again.
   // Change TERMS_VERSION (and the date on public/terms.html) whenever that page changes.
-  const TERMS_VERSION = '2026-12-19';
+  const TERMS_VERSION = '2026-12-21';
   let feedbackFeature = null, photosFeature = null; // set up with the other features below
   // Semester 2: from its first day, everyone with classes is asked once (on Today) whether they are
   // still right, for SEMESTER_ASK_DAYS. The day is the one an admin set (state.school.semester2), or
@@ -724,6 +732,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     // a teacher whose account an admin has approved (new teacher sign-ups wait for that)
     approvedTeacher: (u) => !!u && u.role === 'teacher' && u.teacherApproved !== false,
     today, cal, bell, semesters, sameClass, isPlainObject, hasOwn, num, publicCard, confirmedFriends, checkWords, features, fetchFn, google, secrets, audit, invoke, agreedNow,
+    signInLocked, // the owner's emergency lock (see /api/admin/sign-in/lock): push reminders stop too
     // notify(userIds, kind, { title, body, url }): push notifications (set up by src/push.js below)
     notify: (...a) => (push ? push.notify(...a) : undefined)
   };
@@ -885,7 +894,8 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   // Friends: you add someone with their private code; they must add you back.
   const findByCode = (code) => {
     const c = normalizeFriendCode(code);
-    return c ? Object.values(state.users).find((u) => u.friendCode === c && u.role !== 'teacher') || null : null;
+    // archived (graduated) accounts are hidden everywhere else in Friends, so a code finds no one either
+    return c ? Object.values(state.users).find((u) => u.friendCode === c && u.role !== 'teacher' && !u.archived) || null : null;
   };
   route('GET', '/api/friends', { auth: 'user' }, ({ user }) => {
     const friends = [];
@@ -1794,4 +1804,4 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   return { server, listen, close, config, state, db, google: !!google, runReminders: () => push.runReminders(), runMaintenance: maintain, runAlerts: () => mail.check(), announceVersion: () => mail.announceVersion(), syncCalendars: () => integrations.syncAll(), pruneAudit, flush: () => db.flush() };
 }
 
-module.exports = { createApp, readVersion };
+module.exports = { createApp, readVersion, pickEncoding };

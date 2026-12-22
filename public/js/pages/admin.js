@@ -43,6 +43,8 @@
   }
   const fmtWhen = (ms) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
   const fmtDate = (ms) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(ms));
+  // "db-2026-12-21.json" (a UTC day) → "Dec 21, 2026", like every other date on the site
+  const snapshotDay = (name) => { const d = String(name).replace(/^db-|\.json$/g, ''); return MHSCalendar.parseDate(d) === null ? d : new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(MHSCalendar.parseDate(d)); };
 
   // ---- the dialog used for editing (people, links, tools, announcements, countdowns)
   const dlg = $('dlg');
@@ -144,7 +146,7 @@
       MHSCalendar.letterFixes(cal).length ? item('ok', `Day letters are set (last set on ${fmtShortDay(MHSCalendar.letterFixes(cal).slice(-1)[0].date)}).`)
         : item('warn', 'The day letter has not been set. Set it on the Calendar tab.'),
       status.secureCookies ? item('ok', 'Cookies are HTTPS-only.') : item('warn', 'PUBLIC_URL is not https, so cookies are not marked Secure. Use https in production.'),
-      status.lastSnapshot ? item('ok', `Latest automatic snapshot: ${status.lastSnapshot.replace(/^db-|\.json$/g, '')}.`) : item('warn', 'No automatic snapshot yet.'),
+      status.lastSnapshot ? item('ok', `Latest automatic snapshot: ${snapshotDay(status.lastSnapshot)}.`) : item('warn', 'No automatic snapshot yet.'),
       (() => {
         const sem = status.semesters || {}, day = (d) => (d ? fmtShortDay(d) : 'not set');
         const text = sem.semester1End || sem.semester2 || sem.semester2End
@@ -241,7 +243,8 @@
     const { days } = await api('GET', '/api/admin/visits');
     const last = days[days.length - 1];
     const week = days.slice(-7);
-    const avg = Math.round(week.reduce((a, d) => a + d.visitors, 0) / week.length);
+    const mean = week.reduce((a, d) => a + d.visitors, 0) / week.length;
+    const avg = mean > 0 && mean < 10 ? mean.toFixed(1) : Math.round(mean); // 1 visitor in a week is 0.1 a day, not 0
     const top = Math.max(1, ...days.map((d) => d.visitors));
     const short = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
     fill($('visits'),
@@ -1015,7 +1018,13 @@
     listEl: $('cd-list'), addBtn: $('cd-add'), noun: 'countdown', path: '/api/admin/notices', key: 'countdowns', pick: true,
     fields: () => [{ key: 'title', label: 'Counts down to', attrs: { maxlength: '60', required: true } }, { key: 'date', label: 'Date', type: 'date', attrs: { required: true } }],
     blank: () => ({ title: '', date: addDays(today(), 30) }),
-    row: (c) => [h('strong', null, c.title), h('div', { class: 'small muted' }, fmtShortDay(c.date), c.date < today() ? ' · over' : '')]
+    row: (c) => {
+      // a countdown to a day off with another name than the calendar's: Today would show both names for the same break
+      const off = info ? dayInfo(info.calendar, c.date) : null;
+      const other = off && off.reason === 'no-school' && off.label && off.label.trim().toLowerCase() !== c.title.trim().toLowerCase() ? off.label : null;
+      return [h('strong', null, c.title), h('div', { class: 'small muted' }, fmtShortDay(c.date), c.date < today() ? ' · over' : ''),
+        other ? h('p', { class: 'notice small' }, `The calendar calls this day "${other}". Use the same name, so Today doesn't show two names for it.`) : null];
+    }
   });
   // categories offered while typing a link's category
   document.body.append(h('datalist', { id: 'link-categories' }));
@@ -1144,10 +1153,10 @@
     auditNext = r.next;
     $('audit-more').hidden = r.next === null;
     const rows = r.entries.map((e) => h('tr', null,
-      h('td', { class: 'nowrap small' }, fmtWhen(Date.parse(e.at))),
-      h('td', { class: 'small' }, e.actor ? [h('strong', null, e.actor.name), h('div', { class: 'muted' }, e.actor.email)] : h('span', { class: 'muted' }, '—')),
-      h('td', { class: 'small' }, ACTIONS[e.action] || e.action, ACTIONS[e.action] ? h('div', { class: 'muted mono' }, e.action) : null),
-      h('td', { class: 'small mono audit-detail' }, short(e.target), e.target && e.detail ? ' ' : '', short(e.detail), e.ip ? h('div', { class: 'muted' }, e.ip) : null)));
+      h('td', { class: 'nowrap small', 'data-label': 'When' }, fmtWhen(Date.parse(e.at))),
+      h('td', { class: 'small', 'data-label': 'Who' }, e.actor ? [h('strong', null, e.actor.name), h('div', { class: 'muted' }, e.actor.email)] : h('span', { class: 'muted' }, '—')),
+      h('td', { class: 'small', 'data-label': 'What' }, ACTIONS[e.action] || e.action, ACTIONS[e.action] ? h('div', { class: 'muted mono' }, e.action) : null),
+      h('td', { class: 'small mono audit-detail', 'data-label': 'Details' }, short(e.target), e.target && e.detail ? ' ' : '', short(e.detail), e.ip ? h('div', { class: 'muted' }, e.ip) : null)));
     if (more) add($('audit-rows'), rows); else fill($('audit-rows'), rows.length ? rows : h('tr', null, h('td', { colspan: 4, class: 'muted' }, 'Nothing found.')));
   }
   $('audit-form').addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, () => loadAudit(false)); });

@@ -97,7 +97,8 @@ a { color: var(--link); }
 }
 .nav a, .nav .linklike { color: #fff; }
 .nav .brand { font-weight: 700; font-size: 1.2rem; text-decoration: none; display: inline-flex; align-items: center; gap: var(--sp-2); }
-.nav .brand img { width: 28px; height: 28px; flex: none; }
+/* the blue mark needs a light badge to show on the blue header */
+.nav .brand img { width: 28px; height: 28px; flex: none; box-sizing: border-box; padding: var(--sp-0); background: #fff; border-radius: 7px; }
 .nav nav { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-1h); flex: 1; }
 .nav nav a, .nav-auth a { padding: var(--sp-1h) var(--sp-2h); border-radius: 8px; text-decoration: none; opacity: 0.88; }
 .nav nav a:hover, .nav-auth a:hover { background: rgba(255, 255, 255, 0.14); opacity: 1; }
@@ -264,6 +265,7 @@ input[type="date"], input[type="time"] { min-width: 0; }
 .day-sub { margin: var(--sp-1) 0 0; }
 .day-title + .notice, .day-sub + .notice, .day-sub + div > .notice:first-child { margin-top: var(--sp-3); }
 .day-nav { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-3); }
+.day-after { margin: var(--sp-3) 0 0; }
 .status-big { font-size: 1.35rem; font-weight: 700; }
 .status-card { border-left: 6px solid var(--gold-edge); }
 table { width: 100%; border-collapse: collapse; }
@@ -481,10 +483,13 @@ button.wk-day:hover { border-color: var(--link); }
   padding: var(--sp-2h) var(--sp-4); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
 }
 @media (max-width: 860px) { .save-bar.dirty { bottom: calc(76px + env(safe-area-inset-bottom)); } }
-@media (max-width: 640px) {
-  .rotation-table { min-width: 460px; font-size: 0.8rem; }
-  .rotation-table th, .rotation-table td { padding: var(--sp-1h) var(--sp-1); }
-  .rotation-table tbody th .small { font-size: 0.68rem; white-space: nowrap; }
+@media (max-width: 640px) { /* all four days fit a phone screen (no sideways scrolling to find Day C and D) */
+  .rotation-table { min-width: 0; font-size: 0.7rem; }
+  .rotation-table th, .rotation-table td { padding: var(--sp-1h) var(--sp-0); }
+  .rotation-table thead th:first-child { width: 4.4em; }
+  .rotation-table tbody th .small { font-size: 0.62rem; white-space: nowrap; }
+  .rotation-table td.rot-cell { hyphens: auto; }
+  .rotation-table td.rot-cell .small { font-size: 0.95em; }
 }
 
 /* ---- sign-in page ---- */
@@ -588,6 +593,8 @@ html { scroll-padding-top: var(--sp-3); }
 .prose ul { padding-left: var(--sp-5); }
 .prose li { margin: var(--sp-1) 0; }
 .agree-card { border-left: 4px solid var(--gold-edge); }
+/* holds its place but can't be seen or ticked (the name-search line before Student is picked) */
+.held { visibility: hidden; }
 
 /* ---- admin: tabs ---- */
 .tabs { display: flex; flex-wrap: wrap; gap: var(--sp-0); border-bottom: 2px solid var(--border); margin-bottom: var(--sp-4); }
@@ -727,10 +734,12 @@ img.avatar.photo { display: inline-block; flex: none; border-radius: 50%; object
 }
 .subtabs a:hover { color: var(--text); }
 .subtabs a.active { color: var(--primary); border-bottom-color: var(--primary); }
-/* phones: the five sections don't fit in one row, and a row that scrolls hid "Account" off the edge */
+/* phones: the five sections don't fit in one row, and a row that scrolls hid "Account" off the edge. They
+   wrap as pills (the one you're on filled), so the second row looks meant and no underline jumps between rows. */
 @media (max-width: 600px) {
-  .subtabs { flex-wrap: wrap; overflow-x: visible; }
-  .subtabs a { padding: var(--sp-2) var(--sp-2); }
+  .subtabs { flex-wrap: wrap; overflow-x: visible; gap: var(--sp-2); border-bottom: 0; }
+  .subtabs a { padding: var(--sp-1h) var(--sp-3); margin-bottom: 0; border: 1px solid var(--border); border-radius: 999px; font-size: 0.9rem; }
+  .subtabs a.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 }
 
 /* ---- friends as cards ---- */
@@ -801,8 +810,18 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 /* admin forms with fields side by side: drop-downs, text and date boxes the same height, so their labels line up */
 .audit-filters :is(input, select), #anchor-form :is(input, select), .days-off-form input { min-height: 41px; }
 #fix-list .fix-head { margin-top: var(--sp-3); }
-/* four narrow columns can't be read on a phone: the table keeps a readable width and scrolls sideways */
+/* four narrow columns can't be read on a phone: there each entry is a small card, its parts one under another */
 .audit-table { min-width: 640px; }
+@media (max-width: 600px) {
+  .audit-table { min-width: 0; }
+  .audit-table thead { display: none; }
+  .audit-table, .audit-table tbody, .audit-table tr, .audit-table td { display: block; }
+  .audit-table tr { padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+  .audit-table td { padding: var(--sp-0) 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .audit-table td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; font-size: 0.65rem; font-weight: 600; line-height: 1.3; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-family: system-ui, sans-serif; }
+  .audit-table td:first-child { font-weight: 600; }
+  .audit-detail { max-width: none; }
+}
 /* admin: visitors */
 .visit-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2h); margin-bottom: var(--sp-3); }
 .visit-nums div { display: flex; flex-direction: column; }
@@ -874,6 +893,7 @@ body.sm-seconds { --sm-clock-w: 14vw; } /* "10:05:27" is wider than "10:05" */
 .simple-mode .sm-schedule { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); row-gap: var(--sp-1); text-align: left; min-width: min(360px, 100%); max-width: 100%; font-size: calc(var(--sm-scale) * clamp(0.85rem, min(1.6vw, 2.8vh), 1.15rem)); }
 .simple-mode .sm-schedule li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--sp-3); padding: var(--sp-1h) var(--sp-3); border-radius: 8px; border-left: 4px solid transparent; }
 /* finished periods: a quieter colour, not opacity, so they keep 4.5:1 on every theme */
+.simple-mode .sm-keep { display: inline-block; }
 .simple-mode .sm-schedule li.done { color: color-mix(in srgb, var(--sm-fg) 65%, var(--sm-bg)); }
 .simple-mode .sm-schedule li.done small, .simple-mode .sm-schedule li.done .sm-s-time { opacity: 1; }
 .simple-mode .sm-schedule li.now { background: color-mix(in srgb, var(--sm-accent) 16%, transparent); border-left-color: var(--sm-accent); font-weight: 700; opacity: 1; }

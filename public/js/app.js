@@ -2,7 +2,8 @@
 // Pages build their DOM with h() and never put untrusted text through innerHTML.
 
 // ---- talking to the server ----------------------------------------------------
-async function api(method, url, body) {
+// opts.stay: on a 401 or a terms change, only throw (Simple mode on a screen nobody may be at stays put).
+async function api(method, url, body, opts = {}) {
   let res;
   try {
     res = await fetch(url, {
@@ -21,8 +22,9 @@ async function api(method, url, body) {
   if (!res.ok) {
     const err = new Error((data && data.error) || `Something went wrong (${res.status})`);
     err.status = res.status;
-    if (res.status === 401) goToLogin(); // session ended: sign in again and come back here
-    if (data && data.mustAgree) goToTerms(); // the Privacy & Terms changed: read and agree first
+    if (res.status === 401) forgetPersonalCopy(); // session ended: drop the offline copy of personal answers
+    if (res.status === 401 && !opts.stay) goToLogin(); // sign in again and come back here
+    if (data && data.mustAgree && !opts.stay) goToTerms(); // the Privacy & Terms changed: read and agree first
     throw err;
   }
   return data;
@@ -146,6 +148,7 @@ function getMe() { // { user | null, config }
   if (!mePromise) mePromise = api('GET', '/api/me').then((d) => { siteConfig = (d && d.config) || {}; return d; }).catch((e) => { mePromise = null; throw e; }); // don't cache a failure
   return mePromise;
 }
+function forgetMe() { mePromise = null; } // the session ended: the next getMe() asks the server again
 // The admin panel can live on its own address (ADMIN_HOST): links to it, and from it back to the site.
 let siteConfig = {};
 // Links to the admin panel show only where it is (on this site, or on its own address when that's where we are).
@@ -372,6 +375,17 @@ async function forgetThisDevice() {
     await api('DELETE', '/api/push/subscribe?endpoint=' + encodeURIComponent(sub.endpoint)).catch(() => {});
     await sub.unsubscribe();
   } catch { /* push isn't available here */ }
+}
+// The session ended on the server: remove the kept copies of API answers (someone's schedule, friends,
+// to-dos), leaving the pages. The service worker does the same when it sees the 401 (public/sw.js).
+async function forgetPersonalCopy() {
+  try {
+    if (!('caches' in window)) return;
+    for (const k of await caches.keys()) {
+      const cache = await caches.open(k);
+      for (const req of await cache.keys()) if (new URL(req.url).pathname.startsWith('/api/')) await cache.delete(req);
+    }
+  } catch { /* nothing cached */ }
 }
 async function clearOfflineCopy() {
   try { if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k); } catch { /* nothing cached */ }

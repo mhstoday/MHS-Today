@@ -41,13 +41,15 @@ function openVisits(dataDir, { today, log = () => {} }) {
   }
   const hash = (s) => crypto.createHash('sha256').update(data.salt + s).digest('base64url').slice(0, 16);
 
-  // A page was opened. `ip` and the browser make a visitor; `userId` (if signed in) is counted once too.
+  // A page was opened. A signed-in visitor is their account (`userId`), counted once as a visitor and once
+  // as signed in; anyone else is their address and browser. (Not the address for everyone: a whole school
+  // behind one address on the same Chromebooks would count as one visitor, fewer than those signed in.)
   function hit(req, ip, userId) {
     if (!isHuman(req)) return;
     rollover();
     const day = data.days[data.day] || (data.days[data.day] = { visitors: 0, signedIn: 0, views: 0 });
     day.views++;
-    const v = hash(`${ip}|${req.headers['user-agent']}`);
+    const v = userId ? hash(`u:${userId}`) : hash(`${ip}|${req.headers['user-agent']}`);
     if (!seen.has(v) && seen.size < MAX_SEEN) { seen.add(v); day.visitors++; }
     if (userId) {
       const u = hash(`u:${userId}`);

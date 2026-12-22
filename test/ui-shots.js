@@ -27,12 +27,12 @@ if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(BASE)) throw new Error('ui-shots only ta
 // Phones, a tablet, desktops, and both sides of the 860 px and 1000 px breakpoints in public/css/style.css.
 const WIDTHS = [360, 390, 768, 859, 861, 999, 1001, 1024, 1280, 1440];
 // Views the list in a11y-sweep.js reaches only by a click: the planner's tabs, the admin tabs, profile sections.
-const EXTRA = ['/plans.html?view=week', '/plans.html?view=month', '/plans.html?view=class', '/account.html#privacy', '/account.html#alerts', '/account.html#account',
+const EXTRA = ['/plans.html?view=days', '/plans.html?view=month', '/plans.html?view=class', '/account.html#privacy', '/account.html#alerts', '/account.html#account',
   ...['review', 'calendar', 'people', 'notices', 'words', 'links', 'feedback', 'audit', 'backup'].map((t) => `/admin.html#${t}`)];
 const SETS = {
   full: { pages: [...PAGES, ...EXTRA], roles: ROLES, widths: WIDTHS },
   small: {
-    pages: ['/', '/simple.html', '/simple.html?schedule=1', '/schedule.html', '/classwork.html', '/calendar.html', '/plans.html', '/plans.html?view=week', '/friends.html', '/lunch.html'],
+    pages: ['/', '/simple.html', '/simple.html?schedule=1', '/schedule.html', '/classwork.html', '/calendar.html', '/plans.html', '/plans.html?view=days', '/friends.html', '/lunch.html'],
     roles: ['signedout', 'student', 'teacher', 'senior'], widths: [390, 768, 1280]
   }
 };
