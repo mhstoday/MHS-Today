@@ -1,5 +1,22 @@
 # Changelog
 
+## [3.5.1](https://github.com/mhstoday/MHS-Today/compare/v3.5.0...v3.5.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* count signed-in visitors by account, so Visitors is never below "signed in today" ([ba2602e](https://github.com/mhstoday/MHS-Today/commit/ba2602ec3c21af019bf95c26410c3e1f597a5503))
+* **deploy:** skip a release that failed its health check, and never start an unchecked one ([d4c2cc1](https://github.com/mhstoday/MHS-Today/commit/d4c2cc1c0cd4713836751a9cf416406ab0740066))
+* drop the offline copy of personal answers when the server ends the session ([9f71d13](https://github.com/mhstoday/MHS-Today/commit/9f71d13d8e62e8a11cbb24783d3760841abe9433))
+* explain paused sign-in, keep Simple mode on its screen, and ignore impossible ?date=/?day= ([1590bf5](https://github.com/mhstoday/MHS-Today/commit/1590bf5a00ec8c0acde9d5231afb2fd906fa3013))
+* keep "I agree" in place on first sign-in, and phone layout fixes from the visual audit ([b2ef2cd](https://github.com/mhstoday/MHS-Today/commit/b2ef2cded756fdea980ead48f244b7479d188522))
+* keep linked-course lessons in order when a lesson day is moved, cleared, skipped or replaced ([9ee0c1d](https://github.com/mhstoday/MHS-Today/commit/9ee0c1db123ce7bc1da46e5adfebf2b05ef599c0))
+* keep the offline-copy cleanup with Simple mode's stay option; short plan title hint on phones ([7520942](https://github.com/mhstoday/MHS-Today/commit/7520942421016e5b7e1effec8bdbe62c7fc939c7))
+* name lesson plan views by their tabs in the address; date undo steps from before the visit ([a9b9a03](https://github.com/mhstoday/MHS-Today/commit/a9b9a0309fab1176f30285d784737b1ca798ceb3))
+* parse Accept-Encoding without a regex, stop push while locked, hide archived friend codes ([313b22a](https://github.com/mhstoday/MHS-Today/commit/313b22ab6d1bd8aebb1f86196d009f7bfd502725))
+* say truthfully who sees a class: study sessions show it to students who list the same class ([30168f8](https://github.com/mhstoday/MHS-Today/commit/30168f8a07b8a74cff436a60a3e30b5a68c3a3fd))
+* second round of audit fixes (lesson plans, privacy wording, pages, update script) ([01b9f9c](https://github.com/mhstoday/MHS-Today/commit/01b9f9ca346834bacaf2a8fc1612df2c651e5d72))
+
 ## [3.5.0](https://github.com/mhstoday/MHS-Today/compare/v3.4.1...v3.5.0) (2026-12-21)
 
 
