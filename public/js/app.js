@@ -21,7 +21,7 @@ async function api(method, url, body) {
   if (!res.ok) {
     const err = new Error((data && data.error) || `Something went wrong (${res.status})`);
     err.status = res.status;
-    if (res.status === 401) goToLogin(); // session ended: sign in again and come back here
+    if (res.status === 401) { forgetPersonalCopy(); goToLogin(); } // session ended: drop the offline copy, sign in again and come back here
     if (data && data.mustAgree) goToTerms(); // the Privacy & Terms changed: read and agree first
     throw err;
   }
@@ -372,6 +372,17 @@ async function forgetThisDevice() {
     await api('DELETE', '/api/push/subscribe?endpoint=' + encodeURIComponent(sub.endpoint)).catch(() => {});
     await sub.unsubscribe();
   } catch { /* push isn't available here */ }
+}
+// The session ended on the server: remove the kept copies of API answers (someone's schedule, friends,
+// to-dos), leaving the pages. The service worker does the same when it sees the 401 (public/sw.js).
+async function forgetPersonalCopy() {
+  try {
+    if (!('caches' in window)) return;
+    for (const k of await caches.keys()) {
+      const cache = await caches.open(k);
+      for (const req of await cache.keys()) if (new URL(req.url).pathname.startsWith('/api/')) await cache.delete(req);
+    }
+  } catch { /* nothing cached */ }
 }
 async function clearOfflineCopy() {
   try { if ('caches' in window) for (const k of await caches.keys()) await caches.delete(k); } catch { /* nothing cached */ }
