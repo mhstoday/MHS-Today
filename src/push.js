@@ -12,7 +12,7 @@ const MAX_SUBS = 5;
 const EVENING = [18 * 60, 21 * 60]; // due-tomorrow reminders go out between 6 and 9 pm school time
 
 module.exports = function push(app) {
-  const { route, state, db, log, config, HttpError, bad, getUser, limiter, cal, bell, isPlainObject, fetchFn, features } = app;
+  const { route, state, db, log, config, HttpError, bad, getUser, limiter, cal, bell, isPlainObject, fetchFn, features, signInLocked = () => false } = app;
   if (!isPlainObject(state.vapid) || typeof state.vapid.publicKey !== 'string' || typeof state.vapid.privateKey !== 'string') {
     state.vapid = webpush.generateVapidKeys();
     db.save();
@@ -23,7 +23,11 @@ module.exports = function push(app) {
   const subsOf = (u) => (Array.isArray(u.pushSubs) ? u.pushSubs : []);
 
   // Sends to every device of each person who wants this kind. Never throws; dead subscriptions are dropped.
+  // Nothing is sent while sign-in is locked: a lock is an emergency stop, and a reminder names a
+  // student's classwork, events and study sessions. (A pause, admins only, leaves them on: people
+  // still get their own reminders, they just can't sign in.)
   async function notify(userIds, kind, msg) {
+    if (signInLocked()) return;
     const jobs = [];
     for (const id of new Set(userIds)) {
       const u = getUser(id);
@@ -82,6 +86,7 @@ module.exports = function push(app) {
     return true;
   };
   async function runReminders() {
+    if (signInLocked()) return; // not marked as sent either, so one that is still due goes out after the unlock
     const now = cal.schoolNow(config.tz);
     const t = now.date;
     const tasks = features.find((f) => f.tasksDueOn);
