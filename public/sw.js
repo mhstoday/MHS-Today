@@ -1,6 +1,9 @@
 // Service worker: an offline copy of the site (pages, styles, your schedule) and push notifications.
 // Everything goes to the network first; the copy is only used when there is no connection.
-// Signing out clears the copy (see clearOfflineCopy in js/app.js).
+// Signing out clears the copy (see clearOfflineCopy in js/app.js). When the server ends the session
+// itself (sign-in paused or locked, the session expired, the account archived or removed), the copy of
+// the API answers goes too, as soon as one of them answers 401 or /api/me says nobody is signed in:
+// a shared device must not keep showing the last person's schedule, friends and to-dos offline.
 'use strict';
 const CACHE = 'mhs-today-v2';
 const SHELL = [
@@ -11,6 +14,20 @@ const SHELL = [
 ];
 // API answers worth keeping for offline use (all about the signed-in person or the school day).
 const KEEP_API = ['/api/me', '/api/calendar', '/api/classes', '/api/tasks', '/api/todos', '/api/classwork', '/api/notices', '/api/events', '/api/friends', '/api/lunch', '/api/study'];
+
+// Removes every kept API answer (the pages, styles and icons stay).
+async function forgetPersonalCopy() {
+  for (const name of await caches.keys()) {
+    const cache = await caches.open(name);
+    for (const req of await cache.keys()) if (new URL(req.url).pathname.startsWith('/api/')) await cache.delete(req);
+  }
+}
+// true when this answer says the session is gone
+async function signedOut(path, res) {
+  if (res.status === 401) return true;
+  if (path !== '/api/me' || !res.ok) return false;
+  try { return !(await res.clone().json()).user; } catch { return false; }
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}).then(() => self.skipWaiting()));
@@ -30,6 +47,10 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     try {
       const res = await fetch(req);
+      if (isApi && res.type === 'basic' && await signedOut(url.pathname, res)) {
+        await forgetPersonalCopy().catch(() => {});
+        return res;
+      }
       if (res.ok && res.type === 'basic') {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(req, copy)).catch(() => {});
