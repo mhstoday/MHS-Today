@@ -22,10 +22,8 @@ async function api(method, url, body, opts = {}) {
   if (!res.ok) {
     const err = new Error((data && data.error) || `Something went wrong (${res.status})`);
     err.status = res.status;
-    if (res.status === 401) {
-      forgetPersonalCopy(); // session ended: drop the offline copy of personal answers
-      if (!opts.stay) goToLogin(); // sign in again and come back here
-    }
+    if (res.status === 401) forgetPersonalCopy(); // session ended: drop the offline copy of personal answers
+    if (res.status === 401 && !opts.stay) goToLogin(); // sign in again and come back here
     if (data && data.mustAgree && !opts.stay) goToTerms(); // the Privacy & Terms changed: read and agree first
     throw err;
   }
