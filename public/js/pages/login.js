@@ -54,12 +54,20 @@
   if (domains.length) $('login-hint').textContent = `Use your school Google account (${domains.map((d) => '@' + d).join(' or ')}).`;
   if (!me.config.signIn || me.config.signInMode === 'locked') {
     $('login-setup').hidden = false;
-    if (me.config.signIn) { $('login-setup').textContent = MESSAGES.locked; $('tester-line').hidden = true; }
+    if (me.config.signIn) {
+      fill($('login-setup'), MESSAGES.locked, ' Today and Simple mode still work without signing in. Questions? Email ', h('a', { href: 'mailto:contact@mhstoday.com' }, 'contact@mhstoday.com'), '.');
+      $('tester-line').hidden = true;
+    }
     button.removeAttribute('href');
     button.setAttribute('aria-disabled', 'true');
   } else if (me.config.signInMode === 'admins') {
+    // paused: say what still works and whom to ask; the button stays for the admins
     $('login-setup').hidden = false;
-    $('login-setup').textContent = 'Sign-in is paused right now: only MHS Today admins can sign in.';
+    fill($('login-setup'), 'Sign-in is paused right now: only MHS Today admins can sign in. Everyone else can still use ',
+      h('a', { href: 'index.html' }, 'Today'), ' (the bell schedule, day letter and lunch menu) and ', h('a', { href: 'simple.html' }, 'Simple mode'),
+      ' without signing in. Questions? Email ', h('a', { href: 'mailto:contact@mhstoday.com' }, 'contact@mhstoday.com'), '.');
+    $('login-hint').textContent = 'Admins: sign in with your school Google account.';
+    $('tester-line').hidden = true;
   }
   const code = params.get('error');
   if (code) {
@@ -67,7 +75,7 @@
     box.hidden = false;
     box.textContent = MESSAGES[code] || MESSAGES.failed;
     if (code === 'domain' && domains.length) box.textContent += ` Use an account that ends in ${domains.map((d) => '@' + d).join(' or ')}.`;
-    // refused because sign-in is paused or locked: that message already says it (not twice)
-    if (me.config.signIn && me.config.signInMode === { paused: 'admins', locked: 'locked' }[code]) $('login-setup').hidden = true;
+    // refused because sign-in is paused or locked: the notice above already says it, and what still works (not twice)
+    if (me.config.signIn && me.config.signInMode === { paused: 'admins', locked: 'locked' }[code]) box.hidden = true;
   }
 })();
