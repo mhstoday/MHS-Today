@@ -143,3 +143,15 @@ test('the planner help in README and DOCS names what the page really has, and sa
   assert.match(README, /Google buttons are off/);
   assert.match(DOCS, /with `INTEGRATIONS_GOOGLE` off, none exist/);
 });
+
+test('Privacy & Terms: the date on the page is TERMS_VERSION, and it says who sees a class (study sessions)', () => {
+  const terms = read('public/terms.html');
+  const version = /const TERMS_VERSION = '(\d{4})-(\d\d)-(\d\d)'/.exec(read('src/app.js'));
+  assert.ok(version);
+  const when = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' }).format(Date.UTC(+version[1], +version[2] - 1, +version[3]));
+  assert.ok(terms.includes(`Last updated ${when}.`), `terms.html says "Last updated ${when}."`);
+  // classes aren't "only shown to you": students who list the same class see its study sessions and who's going
+  for (const page of ['public/terms.html', 'public/about.html']) assert.doesNotMatch(read(page), /only (ever )?shown to you|are seen only by you/, page);
+  assert.match(terms, /Study sessions are matched by the class name/);
+  assert.match(terms, /who's going/);
+});
