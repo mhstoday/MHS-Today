@@ -339,3 +339,107 @@ test('automatic lesson numbers: every class counts its plans in order, without l
   assert.equal((await t.post('/api/plans/courses', { name: 'Art', blocks: ['yellow', 'orange'], start })).status, 200);
   assert.ok((await nums()).every(([, n]) => n === null));
 });
+
+// red's lessons as "day:lesson:text", for the cases below
+const redList = async (plans, days) => {
+  const all = days('red', 8);
+  return (await plans()).filter((p) => p.block === 'red').map((p) => `r${all.indexOf(p.date) + 1}:${p.lesson || '-'}:${p.text}`);
+};
+
+test('lessons: dragging a lesson to another day of its class moves it there with its number (no copy left behind)', async () => {
+  const ctx = await startApp({ mock });
+  const { t, days, plans } = await setup(ctx);
+  const [r1, r2, r3, , r5] = days('red', 5);
+  for (const [i, d] of [r1, r2, r3].entries()) await t.put('/api/plans', { block: 'red', date: d, text: `Lesson ${i + 1}` });
+  const mv = await t.post('/api/plans/move', { from: { date: r2, block: 'red' }, to: { date: r5, block: 'red' }, mode: 'move' });
+  assert.equal(mv.status, 200, JSON.stringify(mv.data));
+  assert.deepEqual([mv.data.plan.lesson, mv.data.plan.text], [2, 'Lesson 2']);
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r3:3:Lesson 3', 'r5:2:Lesson 2']);
+  await t.put('/api/plans', { block: 'red', date: r1, text: 'Lesson 1 (edited)' }); // the course fills again: r2 stays free
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1 (edited)', 'r3:3:Lesson 3', 'r5:2:Lesson 2']);
+  // to a class outside the course: it goes there, and red picks lesson 2 up on its next day
+  await t.post('/api/plans/undo', { steps: 2 });
+  const [y1] = days('yellow', 1);
+  assert.equal((await t.post('/api/plans/move', { from: { date: r2, block: 'red' }, to: { date: y1, block: 'yellow' }, mode: 'move' })).status, 200);
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r3:2:Lesson 2', 'r4:3:Lesson 3']);
+  assert.equal((await plans()).find((p) => p.block === 'yellow' && p.date === y1).text, 'Lesson 2');
+});
+
+test('lessons: clearing a linked lesson day keeps it clear; with bumpBack the later lessons come one day earlier', async () => {
+  const ctx = await startApp({ mock });
+  const { t, days, plans } = await setup(ctx);
+  const [r1, r2, r3] = days('red', 3);
+  for (const [i, d] of [r1, r2, r3].entries()) await t.put('/api/plans', { block: 'red', date: d, text: `Lesson ${i + 1}` });
+  const c = await t.post('/api/plans/clear-day', { date: r2 });
+  assert.equal(c.status, 200);
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r3:2:Lesson 2', 'r4:3:Lesson 3'], 'the class picks lesson 2 up on its next day');
+  await t.put('/api/plans', { block: 'red', date: r1, text: 'Lesson 1' });
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r3:2:Lesson 2', 'r4:3:Lesson 3'], 'and the cleared day stays clear');
+  // the last lesson's day: it comes on the next day, not straight back
+  await t.post('/api/plans/undo', { steps: 2 });
+  await t.post('/api/plans/clear-day', { date: r3 });
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r2:2:Lesson 2', 'r4:3:Lesson 3']);
+  // closing the gap: the later lessons move one day earlier, and the class goes without the cleared one
+  await t.post('/api/plans/undo', { steps: 1 });
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r2:2:Lesson 2', 'r3:3:Lesson 3']);
+  const back = await t.post('/api/plans/clear-day', { date: r2, bumpBack: true });
+  assert.equal(back.status, 200);
+  assert.equal(back.data.moved >= 1, true, JSON.stringify(back.data));
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r2:3:Lesson 3']);
+});
+
+test('lessons: making a linked lesson day "not a lesson" counts the later days back, keeping the order', async () => {
+  const ctx = await startApp({ mock });
+  const { t, days, plans } = await setup(ctx);
+  const [r1, r2, r3] = days('red', 3);
+  for (const [i, d] of [r1, r2, r3].entries()) await t.put('/api/plans', { block: 'red', date: d, text: `Lesson ${i + 1}` });
+  assert.equal((await t.put('/api/plans', { block: 'red', date: r2, text: 'Assembly', lesson: null })).status, 200);
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r2:-:Assembly', 'r3:2:Lesson 2', 'r4:3:Lesson 3']);
+  await t.put('/api/plans', { block: 'red', date: r1, text: 'Lesson 1' });
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r2:-:Assembly', 'r3:2:Lesson 2', 'r4:3:Lesson 3']);
+  // replacing a lesson by import does the same
+  await t.post('/api/plans/undo', { steps: 2 });
+  assert.deepEqual(await redList(plans, days), ['r1:1:Lesson 1', 'r2:2:Lesson 2', 'r3:3:Lesson 3']);
+  const imp = await t.post('/api/plans/import', { conflicts: 'replace', plans: [{ block: 'red', date: r1, text: 'Field trip' }] });
+  assert.equal(imp.status, 200, JSON.stringify(imp.data));
+  assert.deepEqual(await redList(plans, days), ['r1:-:Field trip', 'r2:1:Lesson 1', 'r3:2:Lesson 2', 'r4:3:Lesson 3']);
+});
+
+test('lessons: skipping a linked class day with no lesson only adds the note', async () => {
+  const ctx = await startApp({ mock });
+  const { t, days, plans, course } = await setup(ctx);
+  const [r1, r2, r3, r4] = days('red', 4);
+  assert.equal((await t.post('/api/plans/courses', { id: course.id, name: 'AP US', blocks: ['red', 'blue', 'green'], start: r2 })).status, 200);
+  for (const [i, d] of [r2, r3, r4].entries()) await t.put('/api/plans', { block: 'red', date: d, text: `Lesson ${i + 1}` });
+  assert.deepEqual(await redList(plans, days), ['r2:1:Lesson 1', 'r3:2:Lesson 2', 'r4:3:Lesson 3']);
+  const r = await t.post('/api/plans/lessons/skip', { block: 'red', date: r1 });
+  assert.deepEqual([r.status, r.data.moved], [200, 0]);
+  assert.deepEqual(await redList(plans, days), ['r1:-:No new lesson today', 'r2:1:Lesson 1', 'r3:2:Lesson 2', 'r4:3:Lesson 3']);
+});
+
+test('automatic lesson numbers: a moved or copied "Not a lesson" plan stays one', async () => {
+  const ctx = await startApp({ mock });
+  const { t, days, plans } = await setup(ctx);
+  const d = days('yellow', 5);
+  await t.put('/api/plans', { block: 'yellow', date: d[0], text: 'Poems' });
+  await t.put('/api/plans', { block: 'yellow', date: d[1], text: 'Assembly', noLesson: true });
+  await t.put('/api/plans', { block: 'yellow', date: d[2], text: 'Essays' });
+  const nums = async () => (await plans()).filter((p) => p.block === 'yellow').map((p) => [p.date, p.lesson, !!p.noLesson]);
+  const mv = await t.post('/api/plans/move', { from: { date: d[1], block: 'yellow' }, to: { date: d[3], block: 'yellow' }, mode: 'move' });
+  assert.equal(mv.data.plan.noLesson, true);
+  assert.deepEqual(await nums(), [[d[0], 1, false], [d[2], 2, false], [d[3], null, true]]);
+  const cp = await t.post('/api/plans/move', { from: { date: d[3], block: 'yellow' }, to: { date: d[4], block: 'yellow' }, mode: 'copy' });
+  assert.equal(cp.data.plan.noLesson, true);
+  assert.deepEqual(await nums(), [[d[0], 1, false], [d[2], 2, false], [d[3], null, true], [d[4], null, true]]);
+});
+
+test('courses: a course whose first day is months back can still be changed (its start is only checked when sent)', async () => {
+  const ctx = await startApp({ mock });
+  const { t, course } = await setup(ctx);
+  const old = cal.addDays(cal.schoolNow('America/Chicago').date, -100);
+  ctx.app.state.planCourses.find((c) => c.id === course.id).start = old;
+  const r = await t.post('/api/plans/courses', { id: course.id, name: 'AP US History', blocks: ['red', 'blue', 'green'] });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual([r.data.name, r.data.start], ['AP US History', old]);
+  assert.equal((await t.post('/api/plans/courses', { id: course.id, name: 'AP US', blocks: ['red', 'blue'], start: old })).status, 400, 'a start sent is still checked');
+});
