@@ -38,7 +38,13 @@
   const hourName = (hour) => (hour === ADVISORY ? 'Advisory' : `Hour ${hour}`);
   // where a class sits in a day: 'Hour 3', or the period's own name when it goes by color (an exam day's "Pink exam")
   const hourOf = (at) => (at.hour == null ? at.period.label : hourName(at.hour));
-  const VIEW_KEY = 'mhs-plan-view';
+  // The address names the views by their tabs: ?view=week is the Week grid, days the Days view, month and
+  // class. (S.view keeps the older names inside the page: grid, week, month, class.) A link from before,
+  // ?view=grid, still opens the Week grid.
+  const VIEW_KEY = 'mhs-plan-view2', OLD_VIEW_KEY = 'mhs-plan-view'; // (what was remembered under the old key used the old names)
+  const URL_VIEW = { grid: 'week', week: 'days', month: 'month', class: 'class' };
+  const viewOf = (v) => ({ week: 'grid', grid: 'grid', days: 'week', month: 'month', class: 'class' })[v] || 'grid';
+  const OPENED = Date.now(); // undo steps from before this visit say how long ago they were
   const S = {
     info: null, classes: {}, reach: null, plans: {}, meta: {}, // plans: 'date|block' -> { text, objective, homework, assess, links }; meta: -> { meets, hour }
     view: 'grid', block: null, start: null, day: null, // day: the day on screen (Days, One class), or a day of the week or month shown
@@ -777,7 +783,9 @@
     const el = $('plan-undo'), top = S.undoSteps[0];
     el.hidden = !top || S.preview;
     if (el.hidden) return;
-    fill(el, `${top.label}. `, h('button', { class: 'linklike', type: 'button', id: 'undo-btn', onclick: (e) => busy(e.currentTarget, () => undo(1)) }, 'Undo'),
+    // (a step from before this visit says when it was, so it doesn't read like something just done)
+    const earlier = top.at < OPENED + ((S.info && S.info.offset) || 0);
+    fill(el, earlier ? h('span', { class: 'muted' }, `Last change, ${ago(top.at)}: `) : null, `${top.label}. `, h('button', { class: 'linklike', type: 'button', id: 'undo-btn', onclick: (e) => busy(e.currentTarget, () => undo(1)) }, 'Undo'),
       S.undoSteps.length > 1 ? [' · ', h('button', { class: 'linklike', type: 'button', id: 'undo-history', onclick: undoHistory }, `History (${S.undoSteps.length})`)] : null);
   }
   const bump = (d, b, dir) => api('POST', '/api/plans/bump', { date: d, ...(b ? { block: b } : {}), dir: dir || 'forward' });
@@ -1441,7 +1449,7 @@
       $(id).setAttribute('aria-selected', String(S.view === v));
       $(id).classList.toggle('on', S.view === v);
     }
-    const q = new URLSearchParams({ view: S.view, ...(S.view === 'class' && S.block ? { class: S.block } : {}) });
+    const q = new URLSearchParams({ view: URL_VIEW[S.view], ...(S.view === 'class' && S.block ? { class: S.block } : {}) });
     // (the day is in the address, not in what is remembered for next time). A change of tab is a step
     // Back returns from; moving along the weeks is not
     const url = `plans.html?${q}${S.day === today() ? '' : `&day=${S.day}`}`;
@@ -1598,17 +1606,21 @@
   // ?day= opens that day (?date=, from Today, its week); otherwise the view used last time, at today
   addEventListener('popstate', () => {
     const p = new URLSearchParams(location.search);
-    const v = p.get('view');
-    S.view = ['grid', 'week', 'month', 'class'].includes(v) ? v : 'grid';
+    S.view = viewOf(p.get('view'));
     if (p.get('class')) S.block = p.get('class');
     const day = p.get('day');
     go(day && MHSCalendar.parseDate(day) !== null ? day : today(), true);
   });
   let params = new URLSearchParams(location.search);
   const asked = [params.get('day'), params.get('date')].find((x) => x && MHSCalendar.parseDate(x) !== null) || null;
-  if (!asked && !params.has('view')) { try { params = new URLSearchParams(localStorage.getItem(VIEW_KEY) || ''); } catch { /* storage blocked */ } }
-  const wanted = params.get('view');
-  S.view = ['grid', 'week', 'month', 'class'].includes(wanted) ? wanted : 'grid';
+  if (!asked && !params.has('view')) {
+    try {
+      const kept = localStorage.getItem(VIEW_KEY);
+      params = new URLSearchParams(kept !== null ? kept : localStorage.getItem(OLD_VIEW_KEY) || '');
+      if (kept === null && params.has('view')) params.set('view', URL_VIEW[params.get('view')] || 'week');
+    } catch { /* storage blocked */ }
+  }
+  S.view = viewOf(params.get('view'));
   S.block = params.get('class');
   go(asked || today(), true);
 })();
