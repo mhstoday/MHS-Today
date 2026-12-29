@@ -44,10 +44,25 @@ test('visitors: once a day each, signed in counted too, only pages, and admins o
   assert.equal((await kid.get('/api/admin/visits')).status, 403);
   const { days } = (await boss.get('/api/admin/visits')).data;
   assert.equal(days.length, 30);
-  assert.deepEqual(days[29], { date: days[29].date, visitors: 2, signedIn: 1, views: 6 }, 'kid and anon share a network and browser: one visitor');
+  // anon's two browsers are two visitors; kid is signed in, so kid is a visitor of their own even on the same
+  // network and browser as anon (a school behind one address on identical Chromebooks is many people)
+  assert.deepEqual(days[29], { date: days[29].date, visitors: 3, signedIn: 1, views: 6 }, 'signed-in people are visitors by account');
   assert.deepEqual(days[0], { date: days[0].date, visitors: 0, signedIn: 0, views: 0 });
   await ctx.app.close(); // counts are saved on shutdown and contain no addresses or ids
   const saved = fs.readFileSync(path.join(ctx.dataDir, 'visits.json'), 'utf8');
   assert.ok(!saved.includes('127.0.0.1') && !saved.includes('Kim') && !saved.includes(CHROME), 'nothing that identifies anyone');
-  assert.equal(JSON.parse(saved).days[days[29].date].visitors, 2);
+  assert.equal(JSON.parse(saved).days[days[29].date].visitors, 3);
+});
+
+test('visitors: never fewer than those signed in, even all on one network and browser', async () => {
+  const ctx = await startApp({ mock });
+  const boss = ctx.client();
+  await boss.signIn(mock, user(99, { email: 'admin@school.test', given_name: 'Ada' }));
+  const kids = [];
+  for (let i = 1; i <= 3; i++) { const c = ctx.client(); await c.signIn(mock, user(i, { given_name: `Kid${i}` })); kids.push(c); }
+  for (const c of kids) { await c.raw('GET', '/index.html', { headers: browser(), xhr: false }); await c.raw('GET', '/events.html', { headers: browser(), xhr: false }); }
+  const last = (await boss.get('/api/admin/visits')).data.days.at(-1);
+  assert.equal(last.signedIn, 3);
+  assert.equal(last.visitors, 3, 'three students on identical Chromebooks behind one address are three visitors');
+  assert.ok(last.visitors >= last.signedIn);
 });

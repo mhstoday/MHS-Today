@@ -365,6 +365,29 @@ test('push: the evening reminder lists your own to-do list with classmates\' tes
   } finally { Date.now = realNow; }
 });
 
+test('push: no reminders go out while sign-in is locked; one still due goes out after the unlock (paused)', async () => {
+  const phone = fakeDevice();
+  const svc = fakePushService([phone]);
+  const ctx = await startApp({ mock, fetchFn: svc.fetch });
+  const boss = await owner(ctx);
+  const ann = await as(ctx, 1, { given_name: 'Ann' });
+  await ann.post('/api/push/subscribe', phone.sub);
+  const t = today();
+  await ann.post('/api/todos', { title: 'Permission slip', due: cal.addDays(t, 1) });
+  assert.equal((await boss.post('/api/admin/sign-in/lock', { confirm: 'LOCK' })).status, 200);
+  const realNow = Date.now;
+  try {
+    const evening = [5, 6].map((off) => Date.parse(`${t}T19:30:00Z`) + off * 3600e3).find((ms) => { const s = cal.schoolNow('America/Chicago', new Date(ms)); return s.date === t && Math.round(s.minutes) === 19 * 60 + 30; });
+    Date.now = () => evening;
+    await ctx.app.runReminders();
+    assert.deepEqual(svc.got, [], 'locked: nothing is sent');
+    // what the owner's unlock file does (src/app.js): sign-in stays paused, and a pause leaves reminders on
+    Object.assign(ctx.app.state.signIn, { lockdown: null, mode: 'admins' });
+    await ctx.app.runReminders();
+    assert.deepEqual(svc.got.map((g) => g.msg.title), ['Due tomorrow: Permission slip']);
+  } finally { Date.now = realNow; }
+});
+
 test('push: evening reminders from Google Tasks and an hour-before reminders, each sent once', async () => {
   const phone = fakeDevice();
   const svc = fakePushService([phone]);

@@ -734,8 +734,13 @@ module.exports = function groups(app) {
           if (visibility === 'private' && !by) throw bad('author');
           const signup = isPlainObject(e.signup) ? cleanSignup({ limit: e.signup.limit }) : null;
           if (signup && Array.isArray(e.signup.people)) signup.people = [...new Set(e.signup.people.filter((id) => hasOwn(users, id)))];
+          // kept as long as maintain() keeps it: by its last day, not its first (a weekly meeting that began in
+          // September is still running; a repeat lasts up to 366 days, so its first day can be that much older)
+          const running = isPlainObject(e.repeat) || (typeof e.endDate === 'string' && e.endDate);
+          const fields = cleanEventFields(e, running ? EVENT_KEEP_DAYS + 366 : EVENT_KEEP_DAYS, g ? KIND_CATEGORY[g.kind] : 'school');
+          if (lastDay(fields) < cal.addDays(today(), -EVENT_KEEP_DAYS)) throw bad('too old');
           events.push({
-            id: e.id, ...cleanEventFields(e, EVENT_KEEP_DAYS, g ? KIND_CATEGORY[g.kind] : 'school'), by, created: num(e.created), visibility, groupId: g ? g.id : null,
+            id: e.id, ...fields, by, created: num(e.created), visibility, groupId: g ? g.id : null,
             invitees: visibility === 'private' && Array.isArray(e.invitees) ? [...new Set(e.invitees.filter((id) => hasOwn(users, id)))].slice(0, MAX_INVITEES) : [],
             signup
           });

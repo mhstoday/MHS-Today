@@ -153,6 +153,26 @@ test('restore: a backup rebuilds an empty server exactly, and sign-in finds the 
 });
 const ctx_calendar = async (ctx) => (await ctx.client().get('/api/calendar')).data.calendar;
 
+test('restore: a weekly event that began long ago and is still running comes back; one that is over does not', async () => {
+  const one = await startApp({ mock });
+  const boss = await admin(one);
+  const today = cal.schoolNow('America/Chicago').date;
+  const made = await boss.post('/api/events', { title: 'Chess club', date: today, time: '15:00', repeat: { days: [2], until: cal.addDays(today, 150) } });
+  assert.equal(made.status, 200);
+  const over = await boss.post('/api/events', { title: 'Fall sign-up', date: today, time: '15:00', repeat: { days: [2], until: cal.addDays(today, 7) } });
+  assert.equal(over.status, 200);
+  const backup = (await boss.backup()).data;
+  // as if the backup were made months into both: the club still meets, the sign-up ended long ago
+  const club = backup.events.find((e) => e.id === made.data.id), old = backup.events.find((e) => e.id === over.data.id);
+  club.date = cal.addDays(today, -104);
+  Object.assign(old, { date: cal.addDays(today, -104), repeat: { ...old.repeat, until: cal.addDays(today, -97) } });
+  const res = await boss.post('/api/admin/restore', backup);
+  assert.equal(res.status, 200);
+  assert.deepEqual({ events: res.data.events, droppedEvents: res.data.droppedEvents }, { events: 1, droppedEvents: 1 });
+  assert.deepEqual((await boss.get('/api/events')).data.map((e) => e.title), ['Chess club']);
+  await one.close();
+});
+
 test('restore: keeps the current admin signed in when they are in the backup', async () => {
   const ctx = await startApp({ mock });
   const { boss } = await populate(ctx);

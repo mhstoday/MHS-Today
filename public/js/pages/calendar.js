@@ -190,7 +190,7 @@
   month = monthOf(today());
   const q = new URLSearchParams(location.search);
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(q.get('month') || '')) month = q.get('month');
-  if (/^\d{4}-\d\d-\d\d$/.test(q.get('day') || '') && !isNaN(utcDate(q.get('day')))) { picked = q.get('day'); month = monthOf(picked); }
+  if (MHSCalendar.parseDate(q.get('day')) !== null) { picked = q.get('day'); month = monthOf(picked); } // a real day (not 2026-02-30)
   if (inRange(month) !== month) { month = inRange(month); picked = null; }
   renderFilters();
   render();

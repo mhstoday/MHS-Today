@@ -435,7 +435,12 @@ module.exports = function plans(app) {
   // lesson n - 1. A day that already has an ordinary plan (no lesson) is a day without a lesson, so it is
   // passed over; an empty lesson keeps its day free. Only lessons that have content make plans, and only
   // from 60 days back to a year ahead. Runs whenever a lesson is written, moved, inserted or skipped.
-  function fillCourse(user, course) {
+  // A lesson never goes after a day that already has a later lesson: when there is no free day before
+  // it, the section goes without that lesson (its day was cleared and the later ones pulled back).
+  let fillHeld = false; // set while a request moves plans about and fills the course once at the end
+  // (`not`: { block, date }, a day this fill leaves free, the one a lesson just left)
+  function fillCourse(user, course, not) {
+    if (fillHeld) return;
     const t = today(), hi = cal.addDays(t, 366), lo = cal.addDays(t, -KEEP_DAYS);
     const top = state.planLessons.reduce((m, l) => (l.course === course.id ? Math.max(m, l.n) : m), 0);
     if (!top) return;
@@ -446,12 +451,13 @@ module.exports = function plans(app) {
       for (let n = 1; n <= top; n++) {
         const have = mine.find((p) => p.lesson === n);
         if (have) { if (have.date > cursor) cursor = have.date; continue; }
+        const until = mine.reduce((m, p) => (p.lesson > n && (!m || p.date < m) ? p.date : m), null); // the first day of a later lesson
         let d = cal.addDays(cursor, 1), found = null;
-        for (let i = 0; i < 500 && d <= hi; i++, d = cal.addDays(d, 1)) {
-          if (!meeting({ by: user.id, date: d, block }).meets || mine.some((p) => p.date === d)) continue;
+        for (let i = 0; i < 500 && d <= hi && (!until || d < until); i++, d = cal.addDays(d, 1)) {
+          if (!meeting({ by: user.id, date: d, block }).meets || mine.some((p) => p.date === d) || (not && not.block === block && not.date === d)) continue;
           found = d; break;
         }
-        if (!found) break;
+        if (!found) { if (until) continue; break; }
         cursor = found;
         const card = cardOf(course.id, n);
         if (!card || isEmpty(card) || found < lo) continue;
@@ -559,6 +565,9 @@ module.exports = function plans(app) {
     if (n === null) { // not a lesson (any more)
       const r = applyPlan(user, block, date, f);
       if (r.plan) { delete r.plan.lesson; delete r.plan.own; delete r.plan.noLesson; }
+      // the day had a lesson: like "no new lesson today", the later days count one back, so the class
+      // picks the lesson up on its next day (instead of getting it after the later ones)
+      if (had) { countBack(user, course, block, date); fillCourse(user, course, { block, date }); }
       return r;
     }
     // a private plan is this section's own: it never becomes the lesson the other sections show
@@ -604,8 +613,10 @@ module.exports = function plans(app) {
     for (const b of blocks) { const o = courseOf(user.id, b); if (o && o !== edit) throw bad(`${user.classes[b].name} is already in the course "${o.name}"`); }
     if (!edit && state.planCourses.filter((c) => c.by === user.id).length >= MAX_COURSES) throw bad(`You have ${MAX_COURSES} courses, the most one teacher can have`);
     if (!limiter.hit(`plan-course:${user.id}`, 60, 3600e3)) throw new HttpError(429, 'Slow down a little');
-    const start = body.start === undefined || body.start === '' ? (edit && edit.start) || today() : body.start;
-    if (typeof start !== 'string' || !okDate(start, today())) throw bad('Pick the day the first lesson is on or after');
+    const sent = !(body.start === undefined || body.start === '');
+    const start = sent ? body.start : (edit && edit.start) || today();
+    // (only a day sent is checked: a course kept on its old first day can still be renamed months later)
+    if (sent && (typeof start !== 'string' || !okDate(start, today()))) throw bad('Pick the day the first lesson is on or after');
     const c = edit || { id: randomId(), by: user.id };
     atomic(user, () => {
       if (edit) for (const p of state.plans) if (p.by === user.id && p.lesson && edit.blocks.includes(p.block) && !blocks.includes(p.block)) { delete p.lesson; delete p.own; } // left the course: keeps its content
@@ -695,10 +706,8 @@ module.exports = function plans(app) {
   });
   // "No new lesson on this day" for one section (an assembly, a field trip): the day becomes an ordinary
   // plan, and that section's later days count one lesson back, so it picks up where it left off.
-  function skipLesson(user, course, block, date) {
-    const cur = findPlan(user.id, block, date);
-    if (cur && cur.lesson) { Object.assign(cur, partsOf({ text: SKIP_NOTE }), { updated: Date.now() }); delete cur.lesson; delete cur.own; }
-    else if (!cur) applyPlan(user, block, date, { text: SKIP_NOTE });
+  // A day that held a lesson doesn't any more: the section's later days count one lesson back.
+  function countBack(user, course, block, date) {
     const later = state.plans.filter((p) => p.by === user.id && p.block === block && p.lesson && p.date > date).sort((a, b) => a.date.localeCompare(b.date));
     for (const p of later) {
       p.lesson--;
@@ -706,6 +715,15 @@ module.exports = function plans(app) {
       const c = cardOf(course.id, p.lesson);
       if (!p.own && c) Object.assign(p, partsOf(c), { updated: Date.now() });
     }
+    return later;
+  }
+  // (a day with no lesson on it only gets the note: there is no lesson to count back)
+  function skipLesson(user, course, block, date) {
+    const cur = findPlan(user.id, block, date);
+    const had = !!(cur && cur.lesson);
+    if (had) { Object.assign(cur, partsOf({ text: SKIP_NOTE }), { updated: Date.now() }); delete cur.lesson; delete cur.own; }
+    else if (!cur) applyPlan(user, block, date, { text: SKIP_NOTE });
+    const later = had ? countBack(user, course, block, date) : [];
     fillCourse(user, course);
     return later;
   }
@@ -745,13 +763,15 @@ module.exports = function plans(app) {
     return out;
   }
   // -> how many plans moved
-  function bumpForward(user, block, date) {
+  // (`byDate`: a linked class's plans move by date too, keeping their lessons: room made for a lesson
+  // dragged within its class)
+  function bumpForward(user, block, date, byDate) {
     const course = courseOf(user.id, block);
     const cur = findPlan(user.id, block, date);
     // a plan locked to this very day stays, so there is no room to make: the later plans stay too
     // (moving them would only leave an empty class day behind the locked one)
     if (cur && cur.locked) return 0;
-    if (course && cur && cur.lesson) return skipLesson(user, course, block, date).length + 1;
+    if (course && cur && cur.lesson && !byDate) return skipLesson(user, course, block, date).length + 1;
     const days = openDays(user, block, date);
     const moving = mine(user, block).filter((p) => p.date >= date && !p.locked).sort((a, b) => a.date.localeCompare(b.date));
     let last = '';
@@ -823,8 +843,17 @@ module.exports = function plans(app) {
       for (const b of planBlocksOf(user)) {
         const p = findPlan(user.id, b, date);
         if (p && p.locked) continue;
-        if (p) { toTrash(p); state.plans.splice(state.plans.indexOf(p), 1); cleared++; const c = courseOf(user.id, b); if (c) fillCourse(user, c); }
-        if (body.bumpBack === true && !findPlan(user.id, b, date)) moved += bumpBack(user, b, date);
+        // A linked class's lesson leaves the day for good (the course would otherwise put it straight back):
+        // the later days count one lesson back, so the class picks it up on its next day; with bumpBack the
+        // later lessons come one day earlier instead, and the class goes without this one.
+        const c = courseOf(user.id, b), lessonDay = !!(c && p && p.lesson);
+        if (p) {
+          toTrash(p); state.plans.splice(state.plans.indexOf(p), 1); cleared++;
+          if (lessonDay && body.bumpBack !== true) countBack(user, c, b, date);
+        }
+        fillHeld = true;
+        try { if (body.bumpBack === true && !findPlan(user.id, b, date)) moved += bumpBack(user, b, date); } finally { fillHeld = false; }
+        if (c && (p || body.bumpBack === true)) fillCourse(user, c, lessonDay ? { block: b, date } : null);
       }
       return { cleared, moved };
     });
@@ -850,13 +879,28 @@ module.exports = function plans(app) {
     if (there && there.locked && bump !== 'forward') throw bad('The plan on that day is locked to it. Unlock it first, or bump instead of replacing.');
     const r = undoable(user, `${src.name} plan ${copy ? 'copied' : 'moved'} to ${niceDay(td)}`, () => {
       const parts = { ...partsOf(src), private: !!src.private, ...(copy ? {} : { locked: !!src.locked }) };
-      if (!copy) { state.plans.splice(state.plans.indexOf(src), 1); const c = courseOf(user.id, fb); if (c) fillCourse(user, c); }
-      if (bump === 'forward' && findPlan(user.id, tb, td)) bumpForward(user, tb, td);
-      const landed = findPlan(user.id, tb, td);
-      if (landed && landed.locked) throw bad('The plan on that day is locked to it, so nothing was changed');
-      if (landed) state.plans.splice(state.plans.indexOf(landed), 1);
-      const placed = applyWithLesson(user, tb, td, parts, { lesson: null }); // a moved or copied plan is an ordinary plan
-      if (bump === 'back' && !copy && fb === tb && !findPlan(user.id, fb, fd)) bumpBack(user, fb, fd);
+      const fc = courseOf(user.id, fb), tc = courseOf(user.id, tb);
+      // a linked class's lesson moved within its class goes with its lesson number, so it is still the
+      // one day with that lesson (the course doesn't put it back on the day it left)
+      const keep = !copy && fb === tb && !!fc && !!src.lesson;
+      const left = !copy && !keep && !!fc && !!src.lesson; // a lesson moved to another class: this one picks it up on its next day
+      let placed;
+      fillHeld = true; // (the courses are filled once, when everything is in place)
+      try {
+        if (!copy) state.plans.splice(state.plans.indexOf(src), 1);
+        if (left) countBack(user, fc, fb, fd);
+        if (bump === 'forward' && findPlan(user.id, tb, td)) bumpForward(user, tb, td, keep);
+        const landed = findPlan(user.id, tb, td);
+        if (landed && landed.locked) throw bad('The plan on that day is locked to it, so nothing was changed');
+        if (landed) state.plans.splice(state.plans.indexOf(landed), 1);
+        if (keep) { src.date = td; src.updated = Date.now(); state.plans.push(src); placed = { plan: src }; } else {
+          placed = applyWithLesson(user, tb, td, parts, { lesson: null, noLesson: !!src.noLesson }); // otherwise a moved or copied plan is an ordinary plan ("Not a lesson" stays so)
+          if (landed && landed.lesson && tc) countBack(user, tc, tb, td); // it took a lesson's day, as "not a lesson" does
+        }
+        if (bump === 'back' && !copy && fb === tb && !findPlan(user.id, fb, fd)) bumpBack(user, fb, fd);
+      } finally { fillHeld = false; }
+      if (fc) fillCourse(user, fc, left ? { block: fb, date: fd } : null);
+      if (tc && tc !== fc) fillCourse(user, tc);
       return { plan: view(placed.plan) };
     });
     db.save();

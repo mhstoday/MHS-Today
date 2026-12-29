@@ -1,5 +1,121 @@
 # Changelog
 
+## [3.5.1](https://github.com/mhstoday/MHS-Today/compare/v3.5.0...v3.5.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* count signed-in visitors by account, so Visitors is never below "signed in today" ([ba2602e](https://github.com/mhstoday/MHS-Today/commit/ba2602ec3c21af019bf95c26410c3e1f597a5503))
+* **deploy:** skip a release that failed its health check, and never start an unchecked one ([d4c2cc1](https://github.com/mhstoday/MHS-Today/commit/d4c2cc1c0cd4713836751a9cf416406ab0740066))
+* drop the offline copy of personal answers when the server ends the session ([9f71d13](https://github.com/mhstoday/MHS-Today/commit/9f71d13d8e62e8a11cbb24783d3760841abe9433))
+* explain paused sign-in, keep Simple mode on its screen, and ignore impossible ?date=/?day= ([1590bf5](https://github.com/mhstoday/MHS-Today/commit/1590bf5a00ec8c0acde9d5231afb2fd906fa3013))
+* keep "I agree" in place on first sign-in, and phone layout fixes from the visual audit ([b2ef2cd](https://github.com/mhstoday/MHS-Today/commit/b2ef2cded756fdea980ead48f244b7479d188522))
+* keep linked-course lessons in order when a lesson day is moved, cleared, skipped or replaced ([9ee0c1d](https://github.com/mhstoday/MHS-Today/commit/9ee0c1db123ce7bc1da46e5adfebf2b05ef599c0))
+* keep the offline-copy cleanup with Simple mode's stay option; short plan title hint on phones ([7520942](https://github.com/mhstoday/MHS-Today/commit/7520942421016e5b7e1effec8bdbe62c7fc939c7))
+* name lesson plan views by their tabs in the address; date undo steps from before the visit ([a9b9a03](https://github.com/mhstoday/MHS-Today/commit/a9b9a0309fab1176f30285d784737b1ca798ceb3))
+* parse Accept-Encoding without a regex, stop push while locked, hide archived friend codes ([313b22a](https://github.com/mhstoday/MHS-Today/commit/313b22ab6d1bd8aebb1f86196d009f7bfd502725))
+* say truthfully who sees a class: study sessions show it to students who list the same class ([30168f8](https://github.com/mhstoday/MHS-Today/commit/30168f8a07b8a74cff436a60a3e30b5a68c3a3fd))
+* second round of audit fixes (lesson plans, privacy wording, pages, update script) ([01b9f9c](https://github.com/mhstoday/MHS-Today/commit/01b9f9ca346834bacaf2a8fc1612df2c651e5d72))
+
+## [3.5.0](https://github.com/mhstoday/MHS-Today/compare/v3.4.1...v3.5.0) (2026-12-21)
+
+
+### Features
+
+* let the phone app sign in with Google through the system browser ([67588b4](https://github.com/mhstoday/MHS-Today/commit/67588b45d5fc350272fa6e6873a651575a9daa5d))
+* let the phone app sign in with Google through the system browser ([9ef7593](https://github.com/mhstoday/MHS-Today/commit/9ef7593c5867d22097f75cc6f886c6f0b45f939e))
+
+
+### Bug Fixes
+
+* ask on a page before a phone sign-in goes on to the app ([9517ef8](https://github.com/mhstoday/MHS-Today/commit/9517ef8bbdbedbcb4b02c066b541691912b1bf0e))
+* keep long-running weekly events on restore, and close share links during a lock ([5af62cc](https://github.com/mhstoday/MHS-Today/commit/5af62cc4a414f2ef794d23c8004af48e5b438268))
+* keep long-running weekly events on restore, and close share links during a lock ([f6e5fb4](https://github.com/mhstoday/MHS-Today/commit/f6e5fb42e7ccbacef47515b4a590c4939ab04a6a))
+
+## [3.4.1](https://github.com/mhstoday/MHS-Today/compare/v3.4.0...v3.4.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* admin page reachable on the main site by an encoded address, real visitor addresses behind Cloudflare, http to https ([d3bd909](https://github.com/mhstoday/MHS-Today/commit/d3bd90973db21e1f1678ecc82c4787add07c106e))
+* close the admin page on the main site however its address is spelled ([36b1b15](https://github.com/mhstoday/MHS-Today/commit/36b1b15959d58dca814c40418e5b9cab69530834))
+
+## [3.4.0](https://github.com/mhstoday/MHS-Today/compare/v3.3.3...v3.4.0) (2026-12-20)
+
+
+### Features
+
+* send admin alerts to a chat webhook and make every alert say what to do next ([24181d9](https://github.com/mhstoday/MHS-Today/commit/24181d9f1e32a79a28f1f4c86bde01c55fe6f78a))
+* send admin alerts to a chat webhook and make every alert say what to do next ([c5631bb](https://github.com/mhstoday/MHS-Today/commit/c5631bb407dd429b96ecb6007b1ffebdb1975a0d))
+
+## [3.3.3](https://github.com/mhstoday/MHS-Today/compare/v3.3.2...v3.3.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **admin:** phone layout, plain audit log words and clearer admin texts ([bd02776](https://github.com/mhstoday/MHS-Today/commit/bd02776d30d1c82232f97161830868c5bfeaa8af))
+* let the planner's Copy, Print and Student view buttons wrap on phones ([50c14e6](https://github.com/mhstoday/MHS-Today/commit/50c14e60612975d41ba3a153d1cf425055d27b2c))
+* **login:** show the paused or locked sign-in message once ([167e2ce](https://github.com/mhstoday/MHS-Today/commit/167e2ce19999b9f64ff8fe4bc05a316aa3333905))
+* phone layout of the schedule note, two-week dates and profile tabs ([70891db](https://github.com/mhstoday/MHS-Today/commit/70891dbfc79acdf8505a4a28b21f5f7ca6fcd45d))
+* phone layout, admin panel wording and formatting from a full site check ([79b39cf](https://github.com/mhstoday/MHS-Today/commit/79b39cf8c8ba451981d5a672227b260c47d3095a))
+* say the lunch menu couldn't be loaded on Today instead of "No menu posted" ([46ff170](https://github.com/mhstoday/MHS-Today/commit/46ff170dc19e18cd084cbd684115fe64ff016dfa))
+
+## [3.3.2](https://github.com/mhstoday/MHS-Today/compare/v3.3.1...v3.3.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* send no-transform on pages so cloudflare injects no analytics script ([fea838b](https://github.com/mhstoday/MHS-Today/commit/fea838b8d3bb62dc0c748b48ec5b1c7bdd288bc1))
+* send no-transform on pages so cloudflare injects no analytics script ([3b640b7](https://github.com/mhstoday/MHS-Today/commit/3b640b798037d6e9dccc1548b14e546987b4470e))
+
+## [3.3.1](https://github.com/mhstoday/MHS-Today/compare/v3.3.0...v3.3.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* no double period after an admin's name on the sign-in card ([251559d](https://github.com/mhstoday/MHS-Today/commit/251559ddd397725129acee0257e006d493e645d7))
+* no double period after an admin's name on the sign-in card ([60933f8](https://github.com/mhstoday/MHS-Today/commit/60933f8a72bf5420f4a3d147706281936f9c0a2a))
+
+## [3.3.0](https://github.com/mhstoday/MHS-Today/compare/v3.2.0...v3.3.0) (2026-12-20)
+
+
+### Features
+
+* let admins pause sign-in (admins only) or lock it for everyone ([a8c5452](https://github.com/mhstoday/MHS-Today/commit/a8c545222b021199c0bfd9e47a3046c293a31052))
+* let admins pause sign-in (admins only) or lock it for everyone ([a78ec4b](https://github.com/mhstoday/MHS-Today/commit/a78ec4b451a79aabd0e2374466015c00ca2a39de))
+
+## [3.2.0](https://github.com/mhstoday/MHS-Today/compare/v3.1.0...v3.2.0) (2026-12-20)
+
+
+### Features
+
+* sign in to the admin address through Cloudflare Access, add look-only district staff ([8bdecb0](https://github.com/mhstoday/MHS-Today/commit/8bdecb075673962480732438d92f50520e8572fe))
+* sign in to the admin address through Cloudflare Access, add look-only district staff ([f14e429](https://github.com/mhstoday/MHS-Today/commit/f14e429c2c043a4e7a970e0790faeef7fe46a862))
+
+## [3.1.0](https://github.com/mhstoday/MHS-Today/compare/v3.0.2...v3.1.0) (2026-12-19)
+
+
+### Features
+
+* email the owners when something is waiting on the admin page ([26ebe95](https://github.com/mhstoday/MHS-Today/commit/26ebe95068f2338f44a431ab44c1813d363d33c4))
+* email the owners when something is waiting on the admin page ([877346e](https://github.com/mhstoday/MHS-Today/commit/877346ea230af5f14b1094ac8c62fdc4403b6f40))
+
+## [3.0.2](https://github.com/mhstoday/MHS-Today/compare/v3.0.1...v3.0.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* make the admin address a site of its own ([739c870](https://github.com/mhstoday/MHS-Today/commit/739c870b8cfe471b2bb3d0f4195422f05bfd9a61))
+* make the admin address a site of its own ([920c6b6](https://github.com/mhstoday/MHS-Today/commit/920c6b6f39d41a60bbded073c34b148bcb5aa6ea))
+
+## [3.0.1](https://github.com/mhstoday/MHS-Today/compare/v3.0.0...v3.0.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* point repository links at the new organization ([13691d7](https://github.com/mhstoday/MHS-Today/commit/13691d75b84770cf1d01e1e3422d06aadf37890c))
+* point repository links at the new organization ([bc6e48e](https://github.com/mhstoday/MHS-Today/commit/bc6e48e7f5bf77b8f5600624574929d469828159))
+
 ## [3.0.0](https://github.com/coolguy1333/MHS-Today/compare/v2.13.2...v3.0.0) (2026-12-19)
 
 

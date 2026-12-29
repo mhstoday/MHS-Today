@@ -67,7 +67,52 @@
     },
     {
       "name": "ADMIN_HOST",
-      "description": "Optional. The admin panel's own host name (like admin.example.org) pointing at this app. When set, the Admin page only works there, with a separate 12-hour admins-only sign-in; add https://ADMIN_HOST/auth/google/callback to the Google client."
+      "description": "Optional. The admin panel's own host name (like admin.example.org) pointing at this app. When set, the Admin page only works there, behind Cloudflare Access (set CF_ACCESS_TEAM and CF_ACCESS_AUD): the app checks Access's signed token on every request and lets in only admins and DISTRICT_ADMINS."
+    },
+    {
+      "name": "CF_ACCESS_TEAM",
+      "description": "With ADMIN_HOST. Your Cloudflare Access team name or address (your-team or your-team.cloudflareaccess.com)."
+    },
+    {
+      "name": "CF_ACCESS_AUD",
+      "description": "With ADMIN_HOST. The audience (AUD) tag of the Cloudflare Access application in front of ADMIN_HOST (several: separate with commas)."
+    },
+    {
+      "name": "DISTRICT_ADMINS",
+      "description": "Optional. School district staff emails (comma-separated) who may open the admin panel on ADMIN_HOST. They need no account on the site. Add them to the Access application's allow list too."
+    },
+    {
+      "name": "DISTRICT_ROLE",
+      "description": "Optional. reviewer (default): DISTRICT_ADMINS can look at everything admins see but change nothing. admin: they get the admins' rights."
+    },
+    {
+      "name": "SMTP_HOST",
+      "description": "Optional. An SMTP relay for email alerts to the owners, e.g. smtp.gmail.com. When set, the owners get an email when something new is waiting on the Admin page (teacher sign-ups, groups and photos to approve, reports, feedback, tool ideas) and when a new release starts. An alert only counts what is waiting and links to the Admin page; it never names anyone or quotes what they wrote. Empty: no email is sent."
+    },
+    {
+      "name": "SMTP_PORT",
+      "description": "Optional. The relay's port: 587 (STARTTLS, the default) or 465 (TLS from the start)."
+    },
+    {
+      "name": "SMTP_USER",
+      "description": "Optional. The relay sign-in, e.g. the Gmail address that sends the alerts."
+    },
+    {
+      "name": "SMTP_PASS",
+      "description": "Optional. The relay password. For Gmail, an app password (Google account, Security, App passwords), not the account password.",
+      "secret": true
+    },
+    {
+      "name": "SMTP_FROM",
+      "description": "Optional. Who the alerts come from, e.g. MHS Today <alerts@example.com>. Default: SMTP_USER. Gmail only sends as the signed-in address or one added to it."
+    },
+    {
+      "name": "ALERT_EMAILS",
+      "description": "Optional. Comma-separated addresses that get the alert emails. Default: ADMIN_EMAILS."
+    },
+    {
+      "name": "ALERT_WEBHOOK_URL",
+      "description": "Optional. A Discord, Slack or ntfy webhook address that gets the same alerts as the emails. It is a secret."
     }
   ]
 }

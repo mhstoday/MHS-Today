@@ -97,7 +97,8 @@ a { color: var(--link); }
 }
 .nav a, .nav .linklike { color: #fff; }
 .nav .brand { font-weight: 700; font-size: 1.2rem; text-decoration: none; display: inline-flex; align-items: center; gap: var(--sp-2); }
-.nav .brand img { width: 28px; height: 28px; flex: none; }
+/* the blue mark needs a light badge to show on the blue header */
+.nav .brand img { width: 28px; height: 28px; flex: none; box-sizing: border-box; padding: var(--sp-0); background: #fff; border-radius: 7px; }
 .nav nav { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-1h); flex: 1; }
 .nav nav a, .nav-auth a { padding: var(--sp-1h) var(--sp-2h); border-radius: 8px; text-decoration: none; opacity: 0.88; }
 .nav nav a:hover, .nav-auth a:hover { background: rgba(255, 255, 255, 0.14); opacity: 1; }
@@ -105,6 +106,13 @@ a { color: var(--link); }
 .nav-auth { display: inline-flex; align-items: center; gap: var(--sp-1h); }
 .nav-auth .linklike { padding: var(--sp-1h) var(--sp-2h); text-decoration: none; opacity: 0.88; border-radius: 8px; }
 .nav-auth .linklike:hover { background: rgba(255, 255, 255, 0.14); opacity: 1; }
+
+/* the admin panel on its own address (ADMIN_HOST): its own small header, no tab bar */
+.admin-host-who { opacity: 0.88; padding: 0 var(--sp-1h); }
+.admin-host .nav .brand, .admin-host-auth > * { white-space: nowrap; }
+/* district reviewers (look only): no buttons that change something, in the panel or its dialogs */
+.look-only #admin-body .btn:not(.look), .look-only #admin-body button.linklike:not(.look),
+.look-only #admin-body button[type=submit], .look-only #dlg .btn, .look-only #dlg button.linklike:not([aria-label="Close"]) { display: none !important; }
 
 /* smaller laptop screens (most Chromebooks): the whole menu stays on one line */
 @media (max-width: 1240px) {
@@ -124,6 +132,7 @@ a { color: var(--link); }
   .nav { padding: var(--sp-2) var(--sp-4); flex-wrap: nowrap; }
   .nav .nav-wide, .nav-auth .nav-name, .nav-auth .nav-signout, .nav-auth .nav-admin { display: none; }
   .nav-auth .nav-me { padding: var(--sp-1); }
+  .admin-host-who { display: none; }
   .tabbar {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 50;
     background: var(--card); border-top: 1px solid var(--border);
@@ -256,6 +265,7 @@ input[type="date"], input[type="time"] { min-width: 0; }
 .day-sub { margin: var(--sp-1) 0 0; }
 .day-title + .notice, .day-sub + .notice, .day-sub + div > .notice:first-child { margin-top: var(--sp-3); }
 .day-nav { display: flex; gap: var(--sp-2); flex-wrap: wrap; margin-top: var(--sp-3); }
+.day-after { margin: var(--sp-3) 0 0; }
 .status-big { font-size: 1.35rem; font-weight: 700; }
 .status-card { border-left: 6px solid var(--gold-edge); }
 table { width: 100%; border-collapse: collapse; }
@@ -276,7 +286,7 @@ tr.note-row td { padding: var(--sp-1) var(--sp-2h); font-size: 0.82rem; color: v
   .schedule-table, .schedule-table tbody { display: block; }
   .schedule-table tr.period-row { display: grid; grid-template-columns: 1fr auto; column-gap: var(--sp-3); padding: var(--sp-2h) 0; border-bottom: 1px solid var(--border); }
   .schedule-table tr.period-row > * { border-bottom: none; padding: 0; }
-  .schedule-table tr.period-row td.time { text-align: right; }
+  .schedule-table tr.period-row td.time { text-align: right; width: auto; } /* not 1%: in the grid that squeezed a note to a letter a line */
   .schedule-table tr.period-row td.cls { grid-column: 1 / -1; padding-top: var(--sp-1); }
   .schedule-table tr.period-row td.cls:empty { display: none; }
   .schedule-table tr.note-row, .schedule-table tr.note-row td { display: block; }
@@ -441,7 +451,8 @@ button.wk-day:hover { border-color: var(--link); }
 .wk-note { font-size: 0.7rem; color: var(--muted); min-height: 1em; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 480px) { /* five days across a phone: the date on two lines, the note on up to two */
   .weeks { gap: var(--sp-1); }
-  .wk-date { white-space: normal; font-size: 0.7rem; line-height: 1.2; max-width: 4ch; }
+  .wk-date { font-size: 0.7rem; line-height: 1.2; }
+  .wk-date > span { display: block; } /* weekday over date; each stays on one line ("10/12", not "10/1" "2") */
   .wk-note { white-space: normal; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.15; font-size: 0.66rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }
 .wk-day.off { background: var(--bg); }
@@ -472,10 +483,13 @@ button.wk-day:hover { border-color: var(--link); }
   padding: var(--sp-2h) var(--sp-4); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15);
 }
 @media (max-width: 860px) { .save-bar.dirty { bottom: calc(76px + env(safe-area-inset-bottom)); } }
-@media (max-width: 640px) {
-  .rotation-table { min-width: 460px; font-size: 0.8rem; }
-  .rotation-table th, .rotation-table td { padding: var(--sp-1h) var(--sp-1); }
-  .rotation-table tbody th .small { font-size: 0.68rem; white-space: nowrap; }
+@media (max-width: 640px) { /* all four days fit a phone screen (no sideways scrolling to find Day C and D) */
+  .rotation-table { min-width: 0; font-size: 0.7rem; }
+  .rotation-table th, .rotation-table td { padding: var(--sp-1h) var(--sp-0); }
+  .rotation-table thead th:first-child { width: 4.4em; }
+  .rotation-table tbody th .small { font-size: 0.62rem; white-space: nowrap; }
+  .rotation-table td.rot-cell { hyphens: auto; }
+  .rotation-table td.rot-cell .small { font-size: 0.95em; }
 }
 
 /* ---- sign-in page ---- */
@@ -579,6 +593,8 @@ html { scroll-padding-top: var(--sp-3); }
 .prose ul { padding-left: var(--sp-5); }
 .prose li { margin: var(--sp-1) 0; }
 .agree-card { border-left: 4px solid var(--gold-edge); }
+/* holds its place but can't be seen or ticked (the name-search line before Student is picked) */
+.held { visibility: hidden; }
 
 /* ---- admin: tabs ---- */
 .tabs { display: flex; flex-wrap: wrap; gap: var(--sp-0); border-bottom: 2px solid var(--border); margin-bottom: var(--sp-4); }
@@ -718,6 +734,13 @@ img.avatar.photo { display: inline-block; flex: none; border-radius: 50%; object
 }
 .subtabs a:hover { color: var(--text); }
 .subtabs a.active { color: var(--primary); border-bottom-color: var(--primary); }
+/* phones: the five sections don't fit in one row, and a row that scrolls hid "Account" off the edge. They
+   wrap as pills (the one you're on filled), so the second row looks meant and no underline jumps between rows. */
+@media (max-width: 600px) {
+  .subtabs { flex-wrap: wrap; overflow-x: visible; gap: var(--sp-2); border-bottom: 0; }
+  .subtabs a { padding: var(--sp-1h) var(--sp-3); margin-bottom: 0; border: 1px solid var(--border); border-radius: 999px; font-size: 0.9rem; }
+  .subtabs a.active { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+}
 
 /* ---- friends as cards ---- */
 .friend-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--sp-3); }
@@ -754,6 +777,11 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 .period-edit > button { font-size: 1.3rem; line-height: 1; }
 .lunch-edit .row { display: grid; grid-template-columns: 5.5em minmax(0, 9em) auto minmax(0, 9em); gap: var(--sp-1h); align-items: center; margin-bottom: var(--sp-1h); }
 .lunch-edit input[type=time] { width: 100%; min-width: 0; padding: var(--sp-1h) var(--sp-2); }
+/* a phone: the lunch's name above its two times, so the times are wide enough to read */
+@media (max-width: 480px) {
+  .lunch-edit .row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .lunch-edit .row > strong { grid-column: 1 / -1; }
+}
 @media (max-width: 720px) {
   .period-edit.head { display: none; }
   .period-edit { grid-template-columns: 1fr 1fr; padding: var(--sp-2); border: 1px solid var(--border); border-radius: 8px; }
@@ -779,8 +807,21 @@ select.fit { width: auto; min-width: 200px; max-width: 100%; }
 .audit-filters .wide { grid-column: 1 / -1; }
 .audit-filters .row { grid-column: 1 / -1; }
 @media (max-width: 720px) { .audit-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
-/* four narrow columns can't be read on a phone: the table keeps a readable width and scrolls sideways */
+/* admin forms with fields side by side: drop-downs, text and date boxes the same height, so their labels line up */
+.audit-filters :is(input, select), #anchor-form :is(input, select), .days-off-form input { min-height: 41px; }
+#fix-list .fix-head { margin-top: var(--sp-3); }
+/* four narrow columns can't be read on a phone: there each entry is a small card, its parts one under another */
 .audit-table { min-width: 640px; }
+@media (max-width: 600px) {
+  .audit-table { min-width: 0; }
+  .audit-table thead { display: none; }
+  .audit-table, .audit-table tbody, .audit-table tr, .audit-table td { display: block; }
+  .audit-table tr { padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+  .audit-table td { padding: var(--sp-0) 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .audit-table td[data-label]:not(:first-child)::before { content: attr(data-label); display: block; font-size: 0.65rem; font-weight: 600; line-height: 1.3; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-family: system-ui, sans-serif; }
+  .audit-table td:first-child { font-weight: 600; }
+  .audit-detail { max-width: none; }
+}
 /* admin: visitors */
 .visit-nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2h); margin-bottom: var(--sp-3); }
 .visit-nums div { display: flex; flex-direction: column; }
@@ -852,6 +893,7 @@ body.sm-seconds { --sm-clock-w: 14vw; } /* "10:05:27" is wider than "10:05" */
 .simple-mode .sm-schedule { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); row-gap: var(--sp-1); text-align: left; min-width: min(360px, 100%); max-width: 100%; font-size: calc(var(--sm-scale) * clamp(0.85rem, min(1.6vw, 2.8vh), 1.15rem)); }
 .simple-mode .sm-schedule li { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: var(--sp-3); padding: var(--sp-1h) var(--sp-3); border-radius: 8px; border-left: 4px solid transparent; }
 /* finished periods: a quieter colour, not opacity, so they keep 4.5:1 on every theme */
+.simple-mode .sm-keep { display: inline-block; }
 .simple-mode .sm-schedule li.done { color: color-mix(in srgb, var(--sm-fg) 65%, var(--sm-bg)); }
 .simple-mode .sm-schedule li.done small, .simple-mode .sm-schedule li.done .sm-s-time { opacity: 1; }
 .simple-mode .sm-schedule li.now { background: color-mix(in srgb, var(--sm-accent) 16%, transparent); border-left-color: var(--sm-accent); font-weight: 700; opacity: 1; }
@@ -982,6 +1024,7 @@ body.agreeing .tabbar, body.agreeing .nav-wide { display: none !important; } bod
 .plan-tools { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-1h) var(--sp-3); margin: var(--sp-1) 0 var(--sp-2h); }
 .plan-status { margin: 0; }
 .plan-tools [hidden], .plan-tabs[hidden] { display: none; }
+#plan-basic { flex-wrap: wrap; } /* three buttons are wider than a phone card */
 #preview-btn[aria-pressed="true"] { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 /* the class being edited stands out */
 .pd-class:focus-within { box-shadow: 0 0 0 2px var(--gold-edge); border-radius: 6px; }

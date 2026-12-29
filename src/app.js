@@ -1,6 +1,7 @@
 'use strict';
 // HTTP app: security headers, Google sign-in, JSON API, static files.
 const http = require('node:http');
+const net = require('node:net');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -15,6 +16,7 @@ const { openAudit, loadAuditKey } = require('./audit');
 const { encryptBackup, decryptBackup, isEncryptedBackup, BackupCryptError } = require('./backupcrypt');
 const { openVisits } = require('./visits');
 const { createGoogle, AuthError, newPkce } = require('./google');
+const { createAccess, AccessError } = require('./access');
 const { createMenu } = require('./menu');
 const { createFilter } = require('./wordfilter');
 const {
@@ -79,13 +81,21 @@ const MIME = {
 // Text files and JSON are sent compressed (Brotli or gzip, whichever the browser takes): the pages are
 // about a third of the size on a slow school connection.
 const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.txt', '.webmanifest']);
+// The header is split, not matched with one regex: that backtracked quadratically on long runs of spaces,
+// on every request before any sign-in. Real headers are short; anything past 256 characters is ignored.
 function pickEncoding(req) {
-  const accept = String(req.headers['accept-encoding'] || '').toLowerCase();
-  const takes = (name) => new RegExp(`(^|,)\\s*${name}\\s*(;\\s*q=(?!0(\\.0*)?\\s*(,|$))[^,]*)?\\s*(,|$)`).test(accept);
-  return takes('br') ? 'br' : takes('gzip') ? 'gzip' : null;
+  const accept = String(req.headers['accept-encoding'] || '').slice(0, 256).toLowerCase();
+  const taken = new Set();
+  for (const part of accept.split(',')) {
+    const [name, ...params] = part.split(';').map((s) => s.trim());
+    const q = params.find((p) => p.startsWith('q='));
+    if (q && !(Number(q.slice(2).trim()) > 0)) continue; // q=0 (or garbage) means "not this one"
+    taken.add(name);
+  }
+  return taken.has('br') ? 'br' : taken.has('gzip') ? 'gzip' : null;
 }
 
-function createApp(config, { log = (...a) => console.log(new Date().toISOString(), ...a), fetchFn } = {}) {
+function createApp(config, { log = (...a) => console.log(new Date().toISOString(), ...a), fetchFn, sendMail } = {}) {
   const db = openDb(config.dataDir, log);
   // kept (see prune), encrypted with the key in AUDIT_KEY_FILE; the school can see it if needed (src/audit.js)
   const auditLog = openAudit(config.dataDir, log, { key: loadAuditKey(config.auditKeyFile, config.dataDir, log) });
@@ -99,16 +109,13 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   // __Host- cookies can't be set or overwritten from sibling subdomains (other sites hosted on the same domain).
   const SID = config.secure ? '__Host-mhs_sid' : 'mhs_sid';
   const PENDING = config.secure ? '__Host-mhs_login' : 'mhs_login';
-  // The admin panel's own address (ADMIN_HOST): its own session cookie (host-only, SameSite=Strict,
-  // ADMIN_SESSION_HOURS long), its own Google sign-in redirect, and nothing but the admin panel there.
-  const ADMIN_SID = config.secure ? '__Host-mhs_admin' : 'mhs_admin';
-  const ADMIN_SESSION_HOURS = 12;
+  // The admin panel's own address (ADMIN_HOST): nothing but the admin panel there, and no sign-in or
+  // session of the app's own. Cloudflare Access signs people in, and every request is checked against
+  // Access's signed token (src/access.js, accessUser below). Nothing of a sign-in is kept: no cookie.
   const onAdminHost = (req) => !!config.adminHost && !!req && String(req.headers.host || '').toLowerCase() === config.adminHost;
-  const sidOf = (req) => (onAdminHost(req) ? ADMIN_SID : SID);
-  const makeGoogle = (base) => createGoogle(config.google, { redirectUri: `${base}/auth/google/callback`, allowedDomains: config.allowedDomains, fetchFn });
-  const google = config.google.clientId && config.google.clientSecret ? makeGoogle(config.publicUrl) : null;
-  const adminGoogle = google && config.adminHost ? makeGoogle(config.adminUrl) : null;
-  const googleFor = (req) => (onAdminHost(req) ? adminGoogle : google);
+  const access = config.adminHost && config.cfAccess ? createAccess({ ...config.cfAccess, fetchFn }) : null;
+  const google = config.google.clientId && config.google.clientSecret
+    ? createGoogle(config.google, { redirectUri: `${config.publicUrl}/auth/google/callback`, allowedDomains: config.allowedDomains, fetchFn }) : null;
 
   const SECURITY_HEADERS = {
     'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
@@ -134,16 +141,57 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   const today = () => cal.schoolNow(config.tz).date;
   // Owners are the ADMIN_EMAILS (always admins, can't be removed in the app); other admins are
   // people an admin promoted on the Admin page.
-  const isOwner = (u) => !!u && config.adminEmails.has(u.email);
-  const isAdmin = (u) => isOwner(u) || (!!u && u.adminGranted === true);
+  // District staff (DISTRICT_ADMINS) have no account on the site: on the admin address they are a
+  // stand-in user (districtUser below) with `district: true`. As DISTRICT_ROLE=reviewer they may look at
+  // everything the admins see and change nothing.
+  const isOwner = (u) => !!u && !u.district && config.adminEmails.has(u.email);
+  const isAdmin = (u) => isOwner(u) || (!!u && (u.adminGranted === true || u.district === true));
+  const isReviewer = (u) => !!u && u.district === true && config.districtRole === 'reviewer';
   // Events go on a board everyone sees, so by default only people an admin has verified may post.
   const canPostEvents = (u) => !!u && (isAdmin(u) || config.eventPosting === 'everyone' || (config.eventPosting === 'verified' && u.verified === true));
   const getUser = (id) => (typeof id === 'string' && hasOwn(state.users, id) ? state.users[id] : null);
   const userCount = () => Object.keys(state.users).length;
 
+  // ---------- the sign-in switches (admin panel → Overview → Sign-in) ----------
+  // Pause (mode 'admins'): only admins can sign in or stay signed in. Everyone else is signed out at once
+  // and can't sign in until an admin turns sign-in back on.
+  // Lock (lockdown): nobody can sign in or stay signed in, admins and the admin panel included. The site
+  // itself can't undo a lock: the owner does that on the server by creating the file UNLOCK_FILE
+  // ($DATA_DIR/unlock-sign-in). The app notices it within a few seconds and removes it, and sign-in then
+  // stays paused (admins only) until an admin turns it back on.
+  if (!isPlainObject(state.signIn)) state.signIn = {};
+  const UNLOCK_FILE = path.join(config.dataDir, 'unlock-sign-in');
+  const signInLocked = () => !!state.signIn.lockdown;
+  const signInPaused = () => state.signIn.mode === 'admins';
+  const signInMode = () => (signInLocked() ? 'locked' : signInPaused() ? 'admins' : 'open');
+  // May this person use the site right now (the main site, or the admin address)?
+  const mayUseSite = (u) => !!u && !signInLocked() && (!signInPaused() || isAdmin(u));
+  // Signs out everyone `keep` says no to; returns how many sessions ended.
+  function endSessions(keep) {
+    let n = 0;
+    for (const [h, s] of Object.entries(state.sessions)) if (!keep(getUser(s.userId))) { delete state.sessions[h]; n++; }
+    return n;
+  }
+  let unlockCheckedAt = 0;
+  function checkUnlockFile() {
+    const now = Date.now();
+    if (now - unlockCheckedAt < 3000) return;
+    unlockCheckedAt = now;
+    try { if (!fs.statSync(UNLOCK_FILE).isFile()) return; } catch { return; }
+    // act only on a file that could be removed, so it acts once
+    try { fs.rmSync(UNLOCK_FILE, { force: true }); } catch (e) { log(`Could not remove ${UNLOCK_FILE}: ${e.message}`); return; }
+    if (!signInLocked()) return;
+    Object.assign(state.signIn, { lockdown: null, mode: 'admins', changedAt: now, changedBy: 'the server (unlock file)' });
+    db.save();
+    log('Sign-in unlocked on the server: admins can sign in again; everyone else stays paused until an admin turns sign-in back on.');
+    audit('sign-in unlocked (on the server)', null, null);
+  }
+
   function clientIp(req) {
-    const fwd = config.trustProxy ? req.headers['x-real-ip'] : null;
-    return String(fwd || req.socket.remoteAddress || 'unknown').split(',')[0].trim().slice(0, 64);
+    // the proxy's header (X-Real-IP, or CF-Connecting-IP behind Cloudflare) when it holds an address;
+    // anything else in it is ignored, so the log never records text someone made up
+    const fwd = config.clientIpHeader ? String(req.headers[config.clientIpHeader] || '').split(',')[0].trim() : '';
+    return (net.isIP(fwd) ? fwd : String(req.socket.remoteAddress || 'unknown')).slice(0, 64);
   }
   function addCookie(res, value) {
     const prev = res.getHeader('Set-Cookie');
@@ -166,6 +214,9 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       'Cache-Control': 'no-store', ...extra, ...headers
     });
     res.end(res.mhsHead ? undefined : body);
+  }
+  function pageCache(res, ext) {
+    return (res.mhsNoStore ? 'no-store' : 'no-cache') + (ext === '.html' ? ', no-transform' : '');
   }
   function redirect(res, location) {
     res.writeHead(302, { Location: location, 'Cache-Control': 'no-store' });
@@ -193,30 +244,83 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
 
   // ---------- users, sessions ----------
   function currentUser(req) {
-    const token = parseCookies(req.headers.cookie)[sidOf(req)];
+    if (onAdminHost(req)) return mayUseSite(req.mhsAdmin) ? req.mhsAdmin : null; // checked from the Access token (accessUser), once per request
+    const token = parseCookies(req.headers.cookie)[SID];
     if (!token || token.length > 100) return null;
     const hash = sha256hex(token);
     const s = hasOwn(state.sessions, hash) ? state.sessions[hash] : null;
     if (!s || s.expires < Date.now()) return null;
-    if (!!s.admin !== onAdminHost(req)) return null; // an admin-host session works only there, and the other way round
+    if (s.admin) return null; // (an old admin-address session, from before Access signed people in there)
     const user = getUser(s.userId);
+    if (user && !mayUseSite(user)) return null; // sign-in paused (admins only) or locked
     // when they last used the site (not just signed in: a session lasts weeks). Noted at most every
     // five minutes, and saved with the next write or by the five-minute timer below.
     if (user && Date.now() - (user.lastSeen || 0) > SEEN_EVERY) { user.lastSeen = Date.now(); seenDirty = true; }
     return user;
   }
   function createSession(req, res, user) {
-    const admin = onAdminHost(req);
-    const name = admin ? ADMIN_SID : SID;
-    const old = parseCookies(req.headers.cookie)[name];
+    const old = parseCookies(req.headers.cookie)[SID];
     if (old) delete state.sessions[sha256hex(old)]; // never reuse a session across sign-ins
     const token = crypto.randomBytes(32).toString('base64url');
-    const life = admin ? ADMIN_SESSION_HOURS * 3600 : config.sessionDays * 86400; // seconds
-    state.sessions[sha256hex(token)] = { userId: user.id, expires: Date.now() + life * 1000, ...(admin ? { admin: true } : {}) };
+    const life = config.sessionDays * 86400; // seconds
+    state.sessions[sha256hex(token)] = { userId: user.id, expires: Date.now() + life * 1000 };
     const mine = Object.entries(state.sessions).filter(([, s]) => s.userId === user.id).sort((a, b) => a[1].expires - b[1].expires);
     while (mine.length > MAX_SESSIONS_PER_USER) delete state.sessions[mine.shift()[0]];
     db.save();
-    addCookie(res, serializeCookie(name, token, { maxAge: life, secure: config.secure, ...(admin ? { sameSite: 'Strict' } : {}) }));
+    addCookie(res, serializeCookie(SID, token, { maxAge: life, secure: config.secure }));
+  }
+
+  // ---------- the admin address: Cloudflare Access ----------
+  // Who is asking on the admin address: the verified Access token's email must be an admin's (an owner
+  // or someone an admin promoted) with an account here, or one of DISTRICT_ADMINS. Anyone else, and any
+  // missing, forged, expired or wrong-audience token, gets nobody. A sign-in is recorded once per Access
+  // login (its identity nonce), refusals once per token.
+  const accessSeen = new Map(); // key -> expiry (ms): sign-ins and refusals already recorded
+  function seenOnce(key, until) {
+    const now = Date.now();
+    if (accessSeen.size > 2000) for (const [k, exp] of accessSeen) if (exp < now || accessSeen.size > 1500) accessSeen.delete(k);
+    if (accessSeen.has(key) && accessSeen.get(key) > now) return false;
+    accessSeen.set(key, Math.max(until, now + 60e3));
+    return true;
+  }
+  const districtUsers = new Map();
+  function districtUser(email) {
+    if (!districtUsers.has(email)) {
+      const local = email.split('@')[0].replace(/[._-]+/g, ' ').trim();
+      districtUsers.set(email, {
+        id: `district-${sha256hex(email).slice(0, 16)}`, email, name: `${local || 'District staff'} (district)`, role: 'district', district: true,
+        givenName: '', familyName: '', friends: [], hiddenSuggestions: [], suggest: {}, agreed: { version: TERMS_VERSION }
+      });
+    }
+    return districtUsers.get(email);
+  }
+  async function accessUser(req) {
+    const token = req.headers['cf-access-jwt-assertion'];
+    if (!access || typeof token !== 'string' || !token) return null;
+    if (signInLocked()) return null; // a lock closes the admin panel too
+    let claims;
+    try { claims = await access.verify(token); } catch (e) {
+      if (!(e instanceof AccessError)) { log('Access token check failed:', (e && e.stack) || e); return null; }
+      if (e.code === 'certs') log(`Could not load the Cloudflare Access keys (${access.certsUrl}): ${e.message}`);
+      else if (seenOnce(`bad:${sha256hex(token)}`, Date.now() + 3600e3)) audit(`admin sign-in refused (${e.code})`, req, null, { detail: { reason: e.message } });
+      return null;
+    }
+    const email = claims.email.toLowerCase();
+    const known = Object.values(state.users).find((u) => u.email === email && !u.archived) || null;
+    let user = null;
+    if (known && isAdmin(known)) user = known;
+    else if (config.districtAdmins.has(email)) user = districtUser(email);
+    const until = claims.exp * 1000;
+    if (!user) {
+      if (seenOnce(`no:${sha256hex(token)}`, until)) audit('admin sign-in refused (not an admin)', req, known, { detail: known ? null : { email } });
+      return null;
+    }
+    if (seenOnce(`in:${email}:${claims.identity_nonce || claims.iat || sha256hex(token)}`, until)) {
+      audit(user.district ? `sign-in (admin panel, district ${config.districtRole})` : 'sign-in (admin panel)', req, user);
+      if (!user.district) { user.lastLogin = Date.now(); seenDirty = true; }
+    }
+    if (!user.district && Date.now() - (user.lastSeen || 0) > SEEN_EVERY) { user.lastSeen = Date.now(); seenDirty = true; }
+    return user;
   }
   function uniqueFriendCode() {
     for (;;) {
@@ -244,7 +348,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   const resetFields = (u) => ({ name: nameFrom(u.givenName, u.familyName), grade: null, bio: '', pronouns: '', interests: [], avatar: avatars.clean(null) });
   // Everyone agrees to the Privacy & Terms page before using the site; a new version asks again.
   // Change TERMS_VERSION (and the date on public/terms.html) whenever that page changes.
-  const TERMS_VERSION = '2026-12-18';
+  const TERMS_VERSION = '2026-12-21';
   let feedbackFeature = null, photosFeature = null; // set up with the other features below
   // Semester 2: from its first day, everyone with classes is asked once (on Today) whether they are
   // still right, for SEMESTER_ASK_DAYS. The day is the one an admin set (state.school.semester2), or
@@ -358,6 +462,12 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     mustAgree: !agreedNow(u), termsVersion: TERMS_VERSION, canShare: canShare(u), semesterPrompt: semesterPrompt(u), teacherPending: u.role === 'teacher' && u.teacherApproved === false,
     photo: photoUrl(u), pendingPhoto: isPlainObject(u.photo) && u.photo.pending ? `/photos/${u.photo.pending}.jpg` : null,
     unreadFeedback: feedbackFeature ? feedbackFeature.unreadFor(u) : 0
+  });
+  // District staff on the admin address (no account on the site): just what the admin page needs.
+  const districtProfile = (u) => ({
+    id: u.id, name: u.name, admin: true, owner: false, district: true, reviewer: isReviewer(u), role: 'district', verified: false,
+    canPostEvents: false, mustAgree: false, termsVersion: TERMS_VERSION, friendCode: null, searchable: false, suggest: {}, hiddenSuggestions: 0,
+    grade: null, bio: '', pronouns: '', interests: [], avatar: null, photo: null, pendingPhoto: null, unreadFeedback: 0, canShare: false, semesterPrompt: null, teacherPending: false
   });
   // What anyone signed in may see of someone (search results, suggestions, requests).
   // an approved profile photo, if they have one (src/photos.js)
@@ -591,7 +701,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   async function invoke(user, method, pathname, body = {}, via = 'Google Calendar') {
     const found = routes.find((r) => r.method === method && r.re.test(pathname));
     if (!found || found.auth !== 'user') throw new HttpError(404, 'Not found');
-    if (!user || getUser(user.id) !== user || user.archived) throw new HttpError(401, 'Sign in first');
+    if (!user || getUser(user.id) !== user || user.archived || !mayUseSite(user)) throw new HttpError(401, 'Sign in first');
     if (!agreedNow(user)) throw Object.assign(new HttpError(403, 'Please read and agree to the Privacy & Terms first'), { mustAgree: true });
     if (user.role === 'teacher' && STUDENT_ONLY.test(pathname)) throw new HttpError(403, 'That part of MHS Today is for students');
     const m = found.re.exec(pathname);
@@ -622,6 +732,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     // a teacher whose account an admin has approved (new teacher sign-ups wait for that)
     approvedTeacher: (u) => !!u && u.role === 'teacher' && u.teacherApproved !== false,
     today, cal, bell, semesters, sameClass, isPlainObject, hasOwn, num, publicCard, confirmedFriends, checkWords, features, fetchFn, google, secrets, audit, invoke, agreedNow,
+    signInLocked, // the owner's emergency lock (see /api/admin/sign-in/lock): push reminders stop too
     // notify(userIds, kind, { title, body, url }): push notifications (set up by src/push.js below)
     notify: (...a) => (push ? push.notify(...a) : undefined)
   };
@@ -649,6 +760,8 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   push = require('./push')(shared);
   features.push(push);
   features.push(require('./shares')(shared, { plans: plansFeature, groups: groupsFeature, calendarFeed }));
+  const mail = require('./mail')(shared, { version: APP_VERSION, send: sendMail });
+  features.push(mail);
   for (const f of features) if (f.upgrade) f.upgrade();
 
   // What the host checks: fine while the server answers and its data is being saved.
@@ -659,9 +772,10 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   });
 
   route('GET', '/api/me', { auth: 'none' }, ({ req, user }) => ({
-    user: user ? profile(user) : null,
-    // adminUrl: the admin panel's own address (ADMIN_HOST), or '' when it's on this site
-    config: { siteUrl: config.publicUrl, adminUrl: config.adminUrl, adminHost: onAdminHost(req), signIn: !!google, testers: testerEmails().length > 0, allowedDomains: config.allowedDomains, eventPosting: config.eventPosting, tz: config.tz, assignments: tasks.enabled }
+    user: user ? (user.district ? districtProfile(user) : profile(user)) : null,
+    // adminUrl: the admin panel's own address (ADMIN_HOST), only there; adminLinks: whether this site shows
+    // admins a way to the admin panel (not when it has its own address: the site keeps nothing of it)
+    config: { siteUrl: config.publicUrl, adminUrl: onAdminHost(req) ? config.adminUrl : '', adminHost: onAdminHost(req), accessSignIn: onAdminHost(req) && !!access, adminLinks: !config.adminHost || onAdminHost(req), signIn: !!google, signInMode: signInMode(), testers: testerEmails().length > 0, allowedDomains: config.allowedDomains, eventPosting: config.eventPosting, tz: config.tz, assignments: tasks.enabled }
   }));
   route('PUT', '/api/me', { auth: 'user' }, ({ user, body }) => {
     const fields = cleanProfileFields(body);
@@ -741,9 +855,11 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     return { ok: true };
   });
   route('POST', '/api/logout', { auth: 'none' }, ({ req, res }) => {
-    const token = parseCookies(req.headers.cookie)[sidOf(req)];
+    // (the admin address keeps no session: the page signs out of Cloudflare Access instead)
+    if (onAdminHost(req)) return { ok: true };
+    const token = parseCookies(req.headers.cookie)[SID];
     if (token) { delete state.sessions[sha256hex(token)]; db.save(); }
-    clearCookie(res, sidOf(req));
+    clearCookie(res, SID);
     return { ok: true };
   });
 
@@ -778,7 +894,8 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   // Friends: you add someone with their private code; they must add you back.
   const findByCode = (code) => {
     const c = normalizeFriendCode(code);
-    return c ? Object.values(state.users).find((u) => u.friendCode === c && u.role !== 'teacher') || null : null;
+    // archived (graduated) accounts are hidden everywhere else in Friends, so a code finds no one either
+    return c ? Object.values(state.users).find((u) => u.friendCode === c && u.role !== 'teacher' && !u.archived) || null : null;
   };
   route('GET', '/api/friends', { auth: 'user' }, ({ user }) => {
     const friends = [];
@@ -898,8 +1015,10 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     publicUrl: config.publicUrl,
     redirectUri: `${config.publicUrl}/auth/google/callback`,
     adminUrl: config.adminUrl || null,
-    adminRedirectUri: config.adminUrl ? `${config.adminUrl}/auth/google/callback` : null,
+    adminSignIn: config.adminHost ? (access ? 'access' : 'none') : 'google',
+    districtAdmins: config.districtAdmins.size, districtRole: config.districtRole,
     signIn: !!google,
+    signInSwitch: { mode: signInMode(), changedAt: state.signIn.changedAt || null, changedBy: state.signIn.changedBy || null, lockedAt: state.signIn.lockdown ? state.signIn.lockdown.at : null, unlockFile: UNLOCK_FILE },
     allowedDomains: config.allowedDomains,
     admins: config.adminEmails.size,
     eventPosting: config.eventPosting,
@@ -917,6 +1036,49 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     today: today(),
     secureCookies: config.secure
   }));
+  // The sign-in switches (see signInMode above). Any admin can pause sign-in, turn it back on, or lock it;
+  // nobody can unlock it from the site (district reviewers can't change anything: handleApi refuses them).
+  route('PUT', '/api/admin/sign-in', { auth: 'admin' }, ({ user, body }) => {
+    if (signInLocked()) throw new HttpError(409, 'Sign-in is locked. Only the site owner can unlock it, on the server.');
+    if (!['open', 'admins'].includes(body.mode)) throw bad('Choose open or admins');
+    const was = signInMode();
+    Object.assign(state.signIn, { mode: body.mode, changedAt: Date.now(), changedBy: user.name });
+    const signedOut = body.mode === 'admins' ? endSessions((u) => !!u && isAdmin(u)) : 0;
+    db.save();
+    if (was !== body.mode) {
+      log(body.mode === 'admins' ? `Sign-in paused by an admin: admins only (${signedOut} sessions ended)` : 'Sign-in turned back on by an admin');
+      const paused = body.mode === 'admins';
+      mail.notice({
+        event: paused ? 'sign_in_paused' : 'sign_in_on', level: paused ? 'warning' : 'ok',
+        title: paused ? 'MHS Today: sign-in paused (admins only)' : 'MHS Today: sign-in is back on for everyone',
+        description: paused
+          ? `${user.name} paused sign-in. Only admins can sign in now; ${signedOut} other session${signedOut === 1 ? ' was' : 's were'} signed out.`
+          : `${user.name} turned sign-in back on. Students and teachers can sign in again.`,
+        fields: [['Changed by', user.name], ['Mode', paused ? 'admins only' : 'open']],
+        next: paused ? 'Turn sign-in back on from the admin panel (Sign-in) when you are done.' : 'Nothing. If this was not you, check the audit log on the admin panel.',
+        link: `${config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`}`
+      });
+    }
+    return { mode: signInMode(), signedOut };
+  });
+  route('POST', '/api/admin/sign-in/lock', { auth: 'admin' }, ({ user, body }) => {
+    if (body.confirm !== 'LOCK') throw bad('Type LOCK to confirm');
+    if (!signInLocked()) {
+      const now = Date.now();
+      Object.assign(state.signIn, { lockdown: { at: now, by: user.name }, changedAt: now, changedBy: user.name });
+      const signedOut = endSessions(() => false);
+      db.save();
+      log(`Sign-in LOCKED for everyone by an admin (${signedOut} sessions ended). To undo it, create the file ${UNLOCK_FILE} on this server.`);
+      mail.notice({
+        event: 'sign_in_locked', level: 'error', title: 'MHS Today: sign-in LOCKED for everyone',
+        description: `${user.name} locked sign-in. Nobody can sign in now, admins included, and ${signedOut} session${signedOut === 1 ? ' was' : 's were'} ended. The pages that need no sign-in stay up.`,
+        fields: [['Locked by', user.name]],
+        next: `Only the owner can undo this, on the server: create the file ${UNLOCK_FILE} (for example with touch, as root). Within seconds sign-in returns for admins only; then turn it on for everyone in the admin panel.`,
+        link: `${config.adminUrl ? `${config.adminUrl}/admin.html` : `${config.publicUrl}/admin.html`}`
+      });
+    }
+    return { mode: 'locked' };
+  });
   // Email addresses and full Google names only for the owners (ADMIN_EMAILS); other admins see the
   // display name, like everyone else.
   route('GET', '/api/admin/users', { auth: 'admin' }, ({ user: viewer }) => Object.values(state.users)
@@ -1199,6 +1361,11 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       if (method !== 'GET') audit('refused (not an admin)', req, user, { target: `${method} ${url.pathname}` });
       throw new HttpError(403, 'Admins only');
     }
+    // district reviewers look and change nothing (the page hides its buttons for them too)
+    if (isReviewer(user) && method !== 'GET' && r.pattern !== '/api/logout') {
+      audit('refused (district reviewer: look only)', req, user, { target: `${method} ${url.pathname}` });
+      throw new HttpError(403, 'District reviewers can look at the admin panel but not change anything');
+    }
     if (method !== 'GET' && user && !limiter.hit(`write:${user.id}`, 120, 60e3)) throw new HttpError(429, 'Slow down a little');
     if (method !== 'GET' && user && !agreedNow(user) && !['POST /api/me/agree', 'POST /api/logout', 'DELETE /api/me'].includes(`${method} ${r.pattern}`)) {
       throw Object.assign(new HttpError(403, 'Please read and agree to the Privacy & Terms first'), { mustAgree: true });
@@ -1208,9 +1375,13 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     try { r.names.forEach((n, i) => { params[n] = decodeURIComponent(m[i + 1]); }); } catch { throw bad('Bad request'); }
     const body = method === 'POST' || method === 'PUT' ? await readJson(req, r.maxBody || 100 * 1024) : {};
     // the upload took a while: the account may have been deleted, archived or lost its admin rights meanwhile
-    if (user && (getUser(user.id) !== user || user.archived)) throw new HttpError(401, 'Sign in first');
+    if (user && !user.district && (getUser(user.id) !== user || user.archived)) throw new HttpError(401, 'Sign in first');
     if (r.auth === 'admin' && !isAdmin(user)) throw new HttpError(403, 'Admins only');
     const result = await r.handler({ req, res, url, params, user, body });
+    // everything district staff open or search for is recorded
+    if (user && user.district && method === 'GET' && !['/api/me', '/api/health'].includes(r.pattern)) {
+      audit(`viewed ${url.pathname}`, req, user, { detail: url.search ? Object.fromEntries(url.searchParams) : null });
+    }
     if (method !== 'GET' && r.audit) {
       audit(`${method} ${r.pattern}`, req, user, { target: Object.keys(params).length ? params : null, detail: r.auditBody ? auditDetail(body) : null });
     }
@@ -1218,20 +1389,27 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   }
 
   // ---------- Google sign-in ----------
+  const APP_STATE = 'app.'; // marks a sign-in the phone app started (see authStart)
+  const APP_STATE_RE = /^app\.[A-Za-z0-9_-]{16,64}$/;
+  const APP_CALLBACK = 'mhstoday://auth/google/callback'; // the phone app's own link
+  const APP_HANDOFF = '/app-sign-in.html'; // the page that asks before Google's answer goes on to the app
   function authStart(req, res, url) {
     if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
-    const google = googleFor(req);
     if (!google) return redirect(res, '/login.html?error=config');
     if (!limiter.hit(`auth:${clientIp(req)}`, 300, 60e3)) return redirect(res, '/login.html?error=busy');
     // ?connect=tasks: a signed-in person allowing access to their Google Tasks (same round trip).
-    const forTasks = url.searchParams.get('connect') === 'tasks' && !onAdminHost(req);
+    const forTasks = url.searchParams.get('connect') === 'tasks';
     const me = forTasks ? currentUser(req) : null;
+    if (signInLocked()) return redirect(res, '/login.html?error=locked');
     if (forTasks && !tasks.enabled) return redirect(res, '/classwork.html');
     if (forTasks && !me) return redirect(res, '/login.html?next=classwork.html');
     if (forTasks && me.role === 'teacher') return redirect(res, '/classwork.html'); // Assignments is for students
     const pkce = newPkce();
+    // ?app=1: the MHS Today phone app started this sign-in (it keeps the sign-in cookie itself and opens Google's
+    // page in the system browser). The state is marked so the callback can hand Google's answer back to the app.
+    const forApp = !forTasks && url.searchParams.get('app') === '1';
     const pending = {
-      s: crypto.randomBytes(16).toString('base64url'), n: crypto.randomBytes(16).toString('base64url'),
+      s: (forApp ? APP_STATE : '') + crypto.randomBytes(16).toString('base64url'), n: crypto.randomBytes(16).toString('base64url'),
       v: pkce.verifier, next: forTasks ? '/classwork.html' : safeNext(url.searchParams.get('next')), exp: Date.now() + 10 * 60e3,
       ...(forTasks ? { purpose: 'tasks', uid: me.id } : {})
     };
@@ -1245,10 +1423,9 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
 
   async function authCallback(req, res, url) {
     if (req.method !== 'GET') throw new HttpError(405, 'Method not allowed');
-    const google = googleFor(req);
     if (!google) return redirect(res, '/login.html?error=config');
     const pending = unsign(parseCookies(req.headers.cookie)[PENDING]);
-    const forTasks = !!pending && pending.purpose === 'tasks' && !onAdminHost(req);
+    const forTasks = !!pending && pending.purpose === 'tasks';
     const fail = (code) => {
       clearCookie(res, PENDING);
       return redirect(res, forTasks ? `/classwork.html?tasks=${code}` : `/login.html?error=${code}`);
@@ -1256,6 +1433,22 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     if (!limiter.hit(`auth:${clientIp(req)}`, 300, 60e3)) return fail('busy');
 
     const q = url.searchParams;
+    // A sign-in the phone app started comes back in the system browser, which doesn't have the app's sign-in
+    // cookie (or has an unrelated one of its own, from a sign-in someone began on the site: that one is left
+    // alone). Nothing is checked or exchanged here: Google's answer goes to the app (mhstoday://), and the app
+    // asks this same address again with its cookie. Finishing needs that cookie (state, nonce and the PKCE
+    // verifier), which only whoever started the sign-in holds.
+    // The phone can't tell us which app answers mhstoday://, so the answer is never passed on by itself: a page
+    // asks the person first (/app-sign-in.html, which reads it from the part of the address after "#", which
+    // browsers don't send anywhere). A refusal carries nothing worth having and goes straight back.
+    const appState = q.get('state') || '';
+    if (APP_STATE_RE.test(appState) && !(pending && safeEqual(appState, pending.s))) {
+      const back = new URLSearchParams({ state: appState });
+      const c = q.get('code');
+      if (!q.get('error') && c && c.length <= 2048) { back.set('code', c); return redirect(res, `${APP_HANDOFF}#${back}`); }
+      back.set('error', q.get('error') === 'access_denied' ? 'denied' : 'failed');
+      return redirect(res, `${APP_CALLBACK}?${back}`);
+    }
     if (q.get('error')) return fail(q.get('error') === 'access_denied' ? 'denied' : 'failed');
     const code = q.get('code');
     // The cookie ties this callback to the browser that started the sign-in (stops login CSRF).
@@ -1269,18 +1462,22 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
         audit('sign-in refused (domain)', req, null, { detail: { email: claims.email, domain: claims.hd || null } });
         return fail('domain');
       }
-      if (onAdminHost(req)) { // the admin panel's address: only existing admins, and no new accounts
-        const known = Object.values(state.users).find((u) => u.sub === claims.sub);
-        if (!known || known.archived || !isAdmin(known)) {
-          audit('admin sign-in refused (not an admin)', req, known || null, { detail: known ? null : { email: claims.email } });
-          return fail('notadmin');
+      if (signInLocked()) {
+        audit('sign-in refused (sign-in locked)', req, null, { detail: { email: claims.email } });
+        return fail('locked');
+      }
+      if (signInPaused()) { // admins only: the owners (ADMIN_EMAILS) and accounts an admin promoted
+        const known = Object.values(state.users).find((u) => u.sub === claims.sub) || null;
+        if (!config.adminEmails.has(String(claims.email).toLowerCase()) && !(known && isAdmin(known))) {
+          audit('sign-in refused (sign-in paused: admins only)', req, known, { detail: known ? null : { email: claims.email } });
+          return fail('paused');
         }
       }
       const { user, isNew } = upsertUser(claims);
       createSession(req, res, user);
       clearCookie(res, PENDING);
       log(`Signed in: user ${user.id}${isNew ? ' (new account)' : ''}`);
-      audit(isNew ? 'sign-in (new account)' : onAdminHost(req) ? 'sign-in (admin panel)' : 'sign-in', req, user);
+      audit(isNew ? 'sign-in (new account)' : 'sign-in', req, user);
       return redirect(res, pending.next);
     } catch (e) {
       if (!(e instanceof AuthError)) log('Sign-in error:', e && e.stack || e);
@@ -1353,16 +1550,18 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       const ext = path.extname(file);
       const enc = COMPRESSIBLE.has(ext) && st.size > 512 ? pickEncoding(req) : null;
       const etag = `"${base}${enc ? `-${enc}` : ''}"`; // each form of the file has its own tag
-      const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag };
+      // no-transform on pages: Cloudflare then injects nothing (its analytics beacon would break the CSP)
+      const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': pageCache(res, ext), ETag: etag };
       if (COMPRESSIBLE.has(ext)) headers.Vary = 'Accept-Encoding';
       if (enc) headers['Content-Encoding'] = enc;
       if (path.basename(file) === 'simple.html') { // Simple mode can be embedded in other sites (a teacher's page, a hallway screen)
         res.setHeader('Content-Security-Policy', SECURITY_HEADERS['Content-Security-Policy'].replace("frame-ancestors 'none'", 'frame-ancestors *'));
         res.removeHeader('X-Frame-Options');
       }
-      if (file.endsWith('.html') && !['404.html', 'offline.html'].includes(path.basename(file))) { // someone opened a page
+      if (file.endsWith('.html') && !['404.html', 'offline.html', 'app-sign-in.html'].includes(path.basename(file))) { // someone opened a page
         const viewer = currentUser(req);
-        visits.hit(req, clientIp(req), viewer && viewer.id);
+        if (viewer && viewer.district) audit(`opened ${url.pathname}`, req, viewer);
+        else visits.hit(req, clientIp(req), viewer && viewer.id);
       }
       if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
       const data = await staticBody(file, base, enc);
@@ -1372,7 +1571,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     if (String(req.headers.accept || '').includes('text/html')) {
       try {
         const page = await fs.promises.readFile(path.join(PUBLIC_DIR, '404.html'));
-        res.writeHead(404, { 'Content-Type': MIME['.html'], 'Content-Length': page.length, 'Cache-Control': 'no-cache' });
+        res.writeHead(404, { 'Content-Type': MIME['.html'], 'Content-Length': page.length, 'Cache-Control': pageCache(res, '.html') });
         return res.end(req.method === 'HEAD' ? undefined : page);
       } catch { /* fall through */ }
     }
@@ -1384,11 +1583,19 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   const ADMIN_HOST_PATHS = [
     /^\/$/, /^\/(admin|login|terms|404)(\.html)?$/, /^\/css\/[a-z0-9-]+\.css$/, /^\/(app-)?icon-\d+\.png$/, /^\/robots\.txt$/,
     /^\/js\/(app|theme|avatars|bellSchedule|calendar|icimport|scheduleEdit)\.js$/, /^\/js\/pages\/(admin|login|terms)\.js$/,
-    /^\/auth\/google(\/callback)?$/, /^\/photos\//,
+    /^\/photos\//,
     /^\/api\/admin\//, /^\/api\/(health|me|me\/agree|logout|calendar|links|tools|groups)$/, /^\/api\/groups\/[^/]+$/
   ];
   // ...and on the main site, nothing of the admin panel: its page, its script and its API answer 404.
   const ADMIN_ONLY_PATHS = [/^\/admin(\.html)?$/, /^\/js\/pages\/admin\.js$/, /^\/api\/admin(\/|$)/];
+  // One spelling per path before anything is decided by it: /%61dmin.html, /js//pages/admin.js and
+  // /js%2fpages/admin.js are all the file the static server would open for them. null: not a path.
+  function canonicalPath(pathname) {
+    let p;
+    try { p = decodeURIComponent(pathname); } catch { return null; }
+    if (p.includes('\0') || p.includes('\\')) return null;
+    return path.posix.normalize(p.startsWith('/') ? p : `/${p}`);
+  }
   function hostAllows(req, pathname) {
     if (!config.adminHost) return true;
     return onAdminHost(req) ? ADMIN_HOST_PATHS.some((re) => re.test(pathname)) : !ADMIN_ONLY_PATHS.some((re) => re.test(pathname));
@@ -1399,17 +1606,40 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     res.mhsEncoding = pickEncoding(req);
     res.mhsHead = req.method === 'HEAD';
     let url;
-    try { url = new URL(req.url, 'http://localhost'); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
+    // (a request target is a path: "//name/x" is not another host's address)
+    try { url = new URL(String(req.url).replace(/^\/{2,}/, '/'), 'http://localhost'); } catch { return sendJson(res, 400, { error: 'Bad request' }); }
     try {
-      if (!hostAllows(req, url.pathname)) {
-        if (url.pathname.startsWith('/api/')) throw new HttpError(404, 'Not found');
+      if (onAdminHost(req)) {
+        res.mhsNoStore = true; // nothing from the admin address is kept in the browser's cache
+        // its front page is the admin panel
+        if (['/', '/index.html', '/index'].includes(url.pathname)) return redirect(res, '/admin.html');
+      }
+      // Behind Cloudflare, a page asked for over plain http goes to https (the cookie is https-only anyway)
+      if (config.behindCloudflare && config.secure && /"scheme"\s*:\s*"http"/.test(String(req.headers['cf-visitor'] || ''))) {
+        res.writeHead(308, { Location: `${onAdminHost(req) ? config.adminUrl : config.publicUrl}${req.url.startsWith('/') && !req.url.startsWith('//') ? req.url : '/'}`, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      // (API routes are matched on the address as sent, so one that can't be decoded is judged as sent)
+      const where = canonicalPath(url.pathname) || (url.pathname.startsWith('/api/') ? url.pathname : null);
+      if (where === null) throw bad('Bad request');
+      if (!hostAllows(req, where)) {
+        if (where.startsWith('/api/')) throw new HttpError(404, 'Not found');
         return await serveStatic(req, res, new URL('/__nothing_here__', 'http://localhost')); // the 404 page
       }
-      if (onAdminHost(req) && url.pathname === '/') return redirect(res, '/admin.html');
+      checkUnlockFile(); // the owner unlocking a sign-in lock on the server (see signInMode)
+      if (onAdminHost(req)) req.mhsAdmin = await accessUser(req); // who it is, from the Access token
       if (url.pathname === '/auth/google') return authStart(req, res, url);
       if (url.pathname === '/auth/google/callback') return await authCallback(req, res, url);
+      // a lock closes the public share links as well (a schedule or to-do list without a sign-in), like the
+      // calendar links below; they answer again once it is unlocked
+      if (url.pathname.startsWith('/api/share/') && signInLocked()) { res.setHeader('Retry-After', '3600'); throw new HttpError(503, 'MHS Today is locked right now. Shared links come back when it is unlocked.'); }
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
-      if (url.pathname.startsWith('/cal/')) return calendarFeed.feed(req, res, url);
+      if (url.pathname.startsWith('/cal/')) {
+        // a lock closes the private calendar links too (they show a student's classes without a sign-in);
+        // 503 with Retry-After, so calendar apps keep the subscription and try again later
+        if (signInLocked()) { res.setHeader('Retry-After', '3600'); throw new HttpError(503, 'MHS Today is locked right now. Calendars come back when it is unlocked.'); }
+        return calendarFeed.feed(req, res, url);
+      }
       if (url.pathname.startsWith('/photos/')) return photosFeature.serve(req, res, url, currentUser(req));
       if (url.pathname === '/tools' || url.pathname === '/tools.html') return redirect(res, '/links.html#tools'); // tools are a section of Links
       return await serveStatic(req, res, url);
@@ -1514,7 +1744,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   function maintain() {
     const now = Date.now();
     if (auditPrunedOn !== today()) pruneAudit().catch((e) => log(`Audit log tidy-up failed: ${e.message}`));
-    for (const [h, s] of Object.entries(state.sessions)) if (s.expires < now) delete state.sessions[h];
+    for (const [h, s] of Object.entries(state.sessions)) if (s.expires < now || s.admin) delete state.sessions[h]; // (admin-address sessions are gone)
     graduate(now);
     for (const f of features) f.maintain();
     db.save();
@@ -1532,6 +1762,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
   let reminderTimer = null;
   const runReminders = () => push.runReminders().catch((e) => log(`Reminders failed: ${e.message}`));
   const saveSeen = () => { if (seenDirty) { seenDirty = false; db.save(); } };
+  const runAlerts = () => mail.check().catch((e) => log(`Alert email check failed: ${e.message}`));
 
   function listen() {
     return new Promise((resolve, reject) => {
@@ -1539,12 +1770,15 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
       server.listen(config.port, config.host, () => {
         server.off('error', reject);
         maintain();
+        if (config.adminHost && !access) log('ADMIN_HOST is set without CF_ACCESS_TEAM and CF_ACCESS_AUD: nobody can sign in to the admin panel');
+        if (access) access.refresh().catch((e) => log(`Could not load the Cloudflare Access keys (${access.certsUrl}): ${e.message}`));
         timer = setInterval(maintain, 6 * 3600e3);
         timer.unref();
-        reminderTimer = setInterval(() => { runReminders(); saveSeen(); }, 5 * 60e3);
+        reminderTimer = setInterval(() => { runReminders(); saveSeen(); runAlerts(); }, 5 * 60e3);
         reminderTimer.unref();
         schoolCals.start();
         integrations.start();
+        mail.announceVersion().then(runAlerts, (e) => log(`Alert email failed: ${e.message}`));
         resolve(server.address().port);
       });
     });
@@ -1567,7 +1801,7 @@ function createApp(config, { log = (...a) => console.log(new Date().toISOString(
     });
   }
 
-  return { server, listen, close, config, state, db, google: !!google, runReminders: () => push.runReminders(), runMaintenance: maintain, syncCalendars: () => integrations.syncAll(), pruneAudit, flush: () => db.flush() };
+  return { server, listen, close, config, state, db, google: !!google, runReminders: () => push.runReminders(), runMaintenance: maintain, runAlerts: () => mail.check(), announceVersion: () => mail.announceVersion(), syncCalendars: () => integrations.syncAll(), pruneAudit, flush: () => db.flush() };
 }
 
-module.exports = { createApp, readVersion };
+module.exports = { createApp, readVersion, pickEncoding };

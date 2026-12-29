@@ -10,6 +10,21 @@
     errBox.textContent = 'This page is for admins only.';
     return;
   }
+  // District reviewers look and change nothing: every button that changes something is hidden (style.css,
+  // .look-only) and every field is read-only. The server refuses their changes anyway.
+  if (me.reviewer) {
+    document.body.classList.add('look-only');
+    const note = h('p', { class: 'notice', id: 'look-only-note' }, 'You are viewing the admin panel as district staff: you can look at everything here, but not change anything. What you open is recorded in the activity log.');
+    errBox.after(note);
+    const KEEP = 'input[type=search], #tab-select, #people-filter, #fb-filter, #audit-form *';
+    const lock = (root) => {
+      for (const el of root.querySelectorAll('input, select, textarea')) if (!el.matches(KEEP) && !el.disabled) el.disabled = true;
+    };
+    lock(document);
+    $('signin-lock-box').hidden = true; // (its only content is the lock button and what it does)
+    new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.nodeType === 1) lock(n.parentElement || n); })
+      .observe(document.body, { childList: true, subtree: true });
+  }
   const { addDays, dayInfo, nextSchoolDay } = MHSCalendar;
   const BUILT_IN_TYPES = ['daily', 'advisory', 'early_release'];
   const typeName = (t) => MHSBell.scheduleName(t);
@@ -24,9 +39,12 @@
   function fmtAgo(ms) {
     if (!ms) return 'never';
     const d = Math.floor((Date.now() - ms) / 86400000);
-    return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 60 ? `${d} days ago` : new Date(ms).toLocaleDateString();
+    return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 60 ? `${d} days ago` : fmtDate(ms);
   }
   const fmtWhen = (ms) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+  const fmtDate = (ms) => new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(ms));
+  // "db-2026-12-21.json" (a UTC day) → "Dec 21, 2026", like every other date on the site
+  const snapshotDay = (name) => { const d = String(name).replace(/^db-|\.json$/g, ''); return MHSCalendar.parseDate(d) === null ? d : new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }).format(MHSCalendar.parseDate(d)); };
 
   // ---- the dialog used for editing (people, links, tools, announcements, countdowns)
   const dlg = $('dlg');
@@ -117,22 +135,29 @@
       status.signIn ? item('ok', 'Google sign-in is configured.') : item('bad', 'Google sign-in is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.'),
       item(status.signIn ? 'info' : 'bad', 'Google redirect URI to register: ', h('code', null, status.redirectUri), ' ',
         h('button', { class: 'linklike', type: 'button', onclick: () => copyText(status.redirectUri) }, 'Copy')),
+      status.adminSignIn === 'access' ? item('ok', 'The admin panel signs people in through Cloudflare Access, checked on every request.')
+        : status.adminSignIn === 'none' ? item('bad', 'ADMIN_HOST is set but CF_ACCESS_TEAM and CF_ACCESS_AUD are not: nobody can sign in to the admin panel.') : null,
+      status.districtAdmins ? item('info', `${plural(status.districtAdmins, 'district staff email')} can open the admin panel (${status.districtRole === 'reviewer' ? 'look only' : 'as admins'}).`) : null,
       status.allowedDomains.length
         ? item('ok', 'Only these Google Workspace domains can sign in: ', h('strong', null, status.allowedDomains.join(', ')))
         : item('warn', 'Any Google account can sign in. Set ALLOWED_DOMAINS (your school\'s domain) to limit it.'),
       status.admins ? item('ok', `${plural(status.admins, 'owner email')} configured.`) : item('bad', 'No owners: set ADMIN_EMAILS.'),
+      status.signInSwitch && status.signInSwitch.mode === 'admins' ? item('info', 'Sign-in is paused: only admins can sign in (see Sign-in on the Overview).') : null,
       MHSCalendar.letterFixes(cal).length ? item('ok', `Day letters are set (last set on ${fmtShortDay(MHSCalendar.letterFixes(cal).slice(-1)[0].date)}).`)
         : item('warn', 'The day letter has not been set. Set it on the Calendar tab.'),
       status.secureCookies ? item('ok', 'Cookies are HTTPS-only.') : item('warn', 'PUBLIC_URL is not https, so cookies are not marked Secure. Use https in production.'),
-      status.lastSnapshot ? item('ok', `Latest automatic snapshot: ${status.lastSnapshot.replace(/^db-|\.json$/g, '')}.`) : item('warn', 'No automatic snapshot yet.'),
+      status.lastSnapshot ? item('ok', `Latest automatic snapshot: ${snapshotDay(status.lastSnapshot)}.`) : item('warn', 'No automatic snapshot yet.'),
       (() => {
         const sem = status.semesters || {}, day = (d) => (d ? fmtShortDay(d) : 'not set');
-        const text = `Semesters: semester 1 ends ${day(sem.semester1End)}, semester 2 starts ${day(sem.semester2)}, the year ends ${day(sem.semester2End)}.`;
+        const text = sem.semester1End || sem.semester2 || sem.semester2End
+          ? `Semesters: semester 1 ends ${day(sem.semester1End)}, semester 2 starts ${day(sem.semester2)}, the year ends ${day(sem.semester2End)}.`
+          : 'Semesters: no dates set yet.';
         return item(sem.semester2 && sem.semester2End ? 'ok' : 'info', text, ' ', h('a', { href: '#people' }, 'Change'));
       })(),
       item('info', `Event posting: ${POSTING_NAMES[status.eventPosting]}. School time zone: ${status.tz}.`)
-    ];
+    ].filter(Boolean);
     // problems only when something is wrong; everything is under "Site settings"
+    renderSignIn();
     const problems = items.filter((i) => i.level === 'bad' || i.level === 'warn');
     $('problems-card').hidden = !problems.length;
     fill($('problems'), problems.map((i) => i.el.cloneNode(true)));
@@ -140,8 +165,8 @@
     const stat = (n, label, go) => h(go ? 'a' : 'div', { class: 'stat', href: go || null }, h('strong', null, String(n)), h('span', null, label));
     fill($('stats'),
       stat(status.users, status.users === 1 ? 'person' : 'people', '#people'),
-      stat(status.events, status.events === 1 ? 'event' : 'events', 'events.html'),
-      stat(status.groups, status.groups === 1 ? 'group' : 'groups', 'groups.html'),
+      stat(status.events, status.events === 1 ? 'event' : 'events', siteHref('events.html')),
+      stat(status.groups, status.groups === 1 ? 'group' : 'groups', siteHref('groups.html')),
       stat(status.feedbackNew || 0, 'new feedback', '#feedback'));
     setCount('count-feedback', status.feedbackNew || 0);
     setCount('count-review', (status.reportsOpen || 0) + (status.photosPending || 0));
@@ -161,7 +186,7 @@
           h('button', { class: 'btn small', type: 'button', onclick: act(async () => { await api('PUT', `/api/admin/users/${u.id}`, { teacherApproved: true }); await reloadUsers(); }, `${u.name} approved as a teacher`) }, 'Approve'),
           h('button', { class: 'linklike', type: 'button', onclick: (e) => { if (confirm(`Make ${u.name} a student account instead?`)) act(async () => { await api('PUT', `/api/admin/users/${u.id}`, { role: 'student' }); await reloadUsers(); }, `${u.name} is now a student account`)(e); } }, 'Make student')))),
       ...pending.map((g) => h('div', { class: 'list-row' },
-        h('div', null, h('span', { class: 'badge vis' }, 'New group'), ' ', h('a', { href: `group.html?id=${encodeURIComponent(g.id)}` }, h('strong', null, g.name)),
+        h('div', null, h('span', { class: 'badge vis' }, 'New group'), ' ', h('a', { href: siteHref(`group.html?id=${encodeURIComponent(g.id)}`) }, h('strong', null, g.name)),
           h('div', { class: 'small muted' }, `${GROUP_KINDS[g.kind]}${g.description ? ` · ${g.description.slice(0, 120)}` : ''}`)),
         h('div', { class: 'row nowrap' },
           h('button', { class: 'btn small', type: 'button', onclick: act(() => api('PUT', `/api/admin/groups/${g.id}`, { approved: true }), `${g.name} approved`) }, 'Approve'),
@@ -173,22 +198,53 @@
           h('button', { class: 'btn small', type: 'button', onclick: act(() => api('POST', `/api/admin/tool-suggestions/${t.id}/accept`, {}), 'Added to Tools') }, 'Add to tools'),
           h('button', { class: 'linklike danger', type: 'button', onclick: act(() => api('DELETE', `/api/admin/tool-suggestions/${t.id}`), 'Dismissed') }, 'Dismiss')))),
       status.reportsOpen ? h('div', { class: 'list-row' }, h('div', null, h('span', { class: 'badge urgent' }, 'Reported'), ` ${plural(status.reportsOpen, 'thing')} to review`),
-        h('button', { class: 'btn small', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
+        h('button', { class: 'btn small look', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
       status.photosPending ? h('div', { class: 'list-row' }, h('div', null, h('span', { class: 'badge vis' }, 'Photos'), ` ${plural(status.photosPending, 'profile photo')} to approve`),
-        h('button', { class: 'btn small', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
+        h('button', { class: 'btn small look', type: 'button', onclick: () => openTab('review') }, 'Review')) : null,
       status.feedbackNew ? h('div', { class: 'list-row' }, h('div', null, h('span', { class: 'badge vis' }, 'Feedback'), ` ${plural(status.feedbackNew, 'new message')}`),
-        h('button', { class: 'btn small', type: 'button', onclick: () => openTab('feedback') }, 'Read')) : null
+        h('button', { class: 'btn small look', type: 'button', onclick: () => openTab('feedback') }, 'Read')) : null
     ].filter(Boolean);
     setCount('count-overview', pending.length + ideas.length + teachers.length);
     fill($('queue'), rows.length ? rows : h('p', { class: 'muted small' }, 'Nothing waiting. 🎉'));
   }
   async function reloadStatus() { status = await api('GET', '/api/admin/status'); renderSetup(); }
+
+  // Sign-in switches: pause (admins only) and back on, any admin; lock for everyone (only the owner
+  // can undo that, on the server).
+  function renderSignIn() {
+    const s = status.signInSwitch || { mode: 'open' };
+    const when = s.changedAt ? ` Changed ${fmtWhen(s.changedAt)}${s.changedBy ? ` by ${s.changedBy}` : ''}`.replace(/\.?$/, '.') : '';
+    $('signin-state').textContent = s.mode === 'admins'
+      ? `Paused: only admins can sign in. Everyone else was signed out and can't sign in until an admin turns sign-in back on.${when}`
+      : s.mode === 'locked' ? 'Locked for everyone. Only the site owner can unlock it, on the server.'
+      : `Open: everyone who is allowed to can sign in.${when}`;
+    $('signin-toggle').textContent = s.mode === 'admins' ? 'Turn sign-in back on for everyone' : 'Pause sign-in (admins only)';
+    $('signin-toggle').hidden = s.mode === 'locked';
+  }
+  $('signin-toggle').addEventListener('click', (e) => {
+    const pause = (status.signInSwitch || {}).mode !== 'admins';
+    if (!confirm(pause
+      ? 'Pause sign-in? Everyone who is not an admin is signed out right away and can\'t sign in until an admin turns it back on.'
+      : 'Turn sign-in back on for everyone?')) return;
+    busy(e.currentTarget, async () => {
+      await api('PUT', '/api/admin/sign-in', { mode: pause ? 'admins' : 'open' });
+      await reloadStatus();
+      toast(pause ? 'Sign-in paused: only admins can sign in now' : 'Sign-in is back on for everyone');
+    });
+  });
+  $('signin-lock').addEventListener('click', (e) => {
+    const typed = prompt('Lock sign-in for everyone?\n\nThis signs out EVERYONE right away, admins included, and closes this admin panel. Only the site owner can undo it, on the server.\n\nType LOCK to lock sign-in.');
+    if (typed === null) return;
+    if (typed.trim() !== 'LOCK') { toast('Not locked: type LOCK to lock sign-in'); return; }
+    busy(e.currentTarget, async () => { await api('POST', '/api/admin/sign-in/lock', { confirm: 'LOCK' }); location.reload(); });
+  });
   // Visitors: today, the last 7 days, and a bar for each of the last 30 (src/visits.js)
   async function renderVisits() {
     const { days } = await api('GET', '/api/admin/visits');
     const last = days[days.length - 1];
     const week = days.slice(-7);
-    const avg = Math.round(week.reduce((a, d) => a + d.visitors, 0) / week.length);
+    const mean = week.reduce((a, d) => a + d.visitors, 0) / week.length;
+    const avg = mean > 0 && mean < 10 ? mean.toFixed(1) : Math.round(mean); // 1 visitor in a week is 0.1 a day, not 0
     const top = Math.max(1, ...days.map((d) => d.visitors));
     const short = (d) => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
     fill($('visits'),
@@ -749,6 +805,7 @@
           badge(!!u.archived, 'archived', 'urgent'), badge(!!u.pendingPhoto, 'photo to approve', 'vis'))),
       h('span', { class: 'small muted pc-seen', title: 'Last used the site' }, fmtAgo(u.lastSeen)))) : h('p', { class: 'muted' }, 'No one matches.'));
   }
+  if (!me.owner) $('people-q').placeholder = 'Search names'; // (only owners see emails)
   $('people-q').addEventListener('input', renderUsers);
   $('people-filter').addEventListener('change', renderUsers);
 
@@ -961,7 +1018,13 @@
     listEl: $('cd-list'), addBtn: $('cd-add'), noun: 'countdown', path: '/api/admin/notices', key: 'countdowns', pick: true,
     fields: () => [{ key: 'title', label: 'Counts down to', attrs: { maxlength: '60', required: true } }, { key: 'date', label: 'Date', type: 'date', attrs: { required: true } }],
     blank: () => ({ title: '', date: addDays(today(), 30) }),
-    row: (c) => [h('strong', null, c.title), h('div', { class: 'small muted' }, fmtShortDay(c.date), c.date < today() ? ' · over' : '')]
+    row: (c) => {
+      // a countdown to a day off with another name than the calendar's: Today would show both names for the same break
+      const off = info ? dayInfo(info.calendar, c.date) : null;
+      const other = off && off.reason === 'no-school' && off.label && off.label.trim().toLowerCase() !== c.title.trim().toLowerCase() ? off.label : null;
+      return [h('strong', null, c.title), h('div', { class: 'small muted' }, fmtShortDay(c.date), c.date < today() ? ' · over' : ''),
+        other ? h('p', { class: 'notice small' }, `The calendar calls this day "${other}". Use the same name, so Today doesn't show two names for it.`) : null];
+    }
   });
   // categories offered while typing a link's category
   document.body.append(h('datalist', { id: 'link-categories' }));
@@ -987,7 +1050,10 @@
     e.preventDefault();
     busy(e.submitter, async () => {
       const add = $('word-new').value.split(',').map((w) => w.trim()).filter(Boolean);
-      await saveWords([...words, ...add], add.length === 1 ? `"${add[0]}" blocked` : 'Words blocked');
+      const known = new Set(words.map((w) => w.toLowerCase()));
+      const fresh = add.filter((w) => !known.has(w.toLowerCase()));
+      if (!fresh.length) { toast(add.length === 1 ? `"${add[0]}" is already blocked` : 'Those words are already blocked'); $('word-new').value = ''; return; }
+      await saveWords([...words, ...fresh], fresh.length === 1 ? `"${fresh[0]}" blocked` : 'Words blocked');
       $('word-new').value = '';
     });
   });
@@ -1064,7 +1130,18 @@
     'POST /api/groups/:id/polls': 'Started a poll', 'POST /api/groups/:id/polls/:pid/vote': 'Voted in a poll', 'PUT /api/groups/:id/polls/:pid': 'Closed or edited a poll',
     'DELETE /api/groups/:id/polls/:pid': 'Deleted a poll', 'POST /api/study': 'Planned a study session', 'POST /api/study/:id/going': 'Said going / not going to a study session',
     'DELETE /api/study/:id': 'Deleted a study session', 'POST /api/tasks': 'Added a Google Task', 'PUT /api/tasks/:list/:task': 'Checked off a Google Task',
-    'DELETE /api/tasks/connection': 'Disconnected Google Tasks'
+    'DELETE /api/tasks/connection': 'Disconnected Google Tasks',
+    'audit log viewed': 'Opened the audit log', 'audit log searched': 'Searched the audit log', 'sign-in (admin panel)': 'Signed in to the admin panel', 'sign-in (admin panel, district reviewer)': 'Signed in to the admin panel (district, look only)',
+    'sign-in (admin panel, district admin)': 'Signed in to the admin panel (district)',
+    'admin sign-in refused (not an admin)': 'Admin panel sign-in refused (not an admin)', 'refused (district reviewer: look only)': 'Tried a change (refused: district look-only)',
+    'sign-in refused (sign-in paused: admins only)': 'Sign-in refused (sign-in paused)', 'sign-in refused (sign-in locked)': 'Sign-in refused (sign-in locked)',
+    'sign-in unlocked (on the server)': 'Sign-in unlocked on the server', 'PUT /api/admin/sign-in': 'Paused sign-in or turned it back on', 'POST /api/admin/sign-in/lock': 'Locked sign-in for everyone',
+    'POST /api/admin/reports/:id/keep': 'Kept something reported', 'POST /api/admin/reports/:id/remove': 'Removed something reported',
+    'POST /api/admin/photos/:id/approve': 'Approved a profile photo', 'POST /api/admin/photos/:id/reject': 'Rejected a profile photo', 'DELETE /api/admin/users/:id/photo': 'Removed a person\'s photo (admin)',
+    'PUT /api/admin/school': 'Changed semester or graduation dates', 'PUT /api/admin/school-calendars': 'Changed the school calendars', 'POST /api/admin/school-calendars/refresh': 'Checked the school calendars',
+    'PUT /api/admin/shares': 'Changed who can make public links', 'DELETE /api/admin/shares/:id': 'Turned off a public link', 'PUT /api/admin/testers': 'Changed the test accounts',
+    'archived (left the school)': 'Account archived (left the school)', 'archived (graduated)': 'Account archived (graduated)', 'archived (inactive)': 'Account archived (a year without signing in)',
+    'archived account deleted': 'Archived account deleted', graduation: 'Graduation (seniors archived, grades moved up)'
   };
   let auditNext = null;
   const short = (v) => { if (v == null) return ''; const s = typeof v === 'string' ? v : JSON.stringify(v); return s.length > 160 ? `${s.slice(0, 160)}…` : s; };
@@ -1076,10 +1153,10 @@
     auditNext = r.next;
     $('audit-more').hidden = r.next === null;
     const rows = r.entries.map((e) => h('tr', null,
-      h('td', { class: 'nowrap small' }, fmtWhen(Date.parse(e.at))),
-      h('td', { class: 'small' }, e.actor ? [h('strong', null, e.actor.name), h('div', { class: 'muted' }, e.actor.email)] : h('span', { class: 'muted' }, '—')),
-      h('td', { class: 'small' }, ACTIONS[e.action] || e.action, ACTIONS[e.action] ? h('div', { class: 'muted mono' }, e.action) : null),
-      h('td', { class: 'small mono audit-detail' }, short(e.target), e.target && e.detail ? ' ' : '', short(e.detail), e.ip ? h('div', { class: 'muted' }, e.ip) : null)));
+      h('td', { class: 'nowrap small', 'data-label': 'When' }, fmtWhen(Date.parse(e.at))),
+      h('td', { class: 'small', 'data-label': 'Who' }, e.actor ? [h('strong', null, e.actor.name), h('div', { class: 'muted' }, e.actor.email)] : h('span', { class: 'muted' }, '—')),
+      h('td', { class: 'small', 'data-label': 'What' }, ACTIONS[e.action] || e.action, ACTIONS[e.action] ? h('div', { class: 'muted mono' }, e.action) : null),
+      h('td', { class: 'small mono audit-detail', 'data-label': 'Details' }, short(e.target), e.target && e.detail ? ' ' : '', short(e.detail), e.ip ? h('div', { class: 'muted' }, e.ip) : null)));
     if (more) add($('audit-rows'), rows); else fill($('audit-rows'), rows.length ? rows : h('tr', null, h('td', { colspan: 4, class: 'muted' }, 'Nothing found.')));
   }
   $('audit-form').addEventListener('submit', (e) => { e.preventDefault(); busy(e.submitter, () => loadAudit(false)); });
@@ -1097,7 +1174,7 @@
       if (passphrase.length < 10) throw new Error('Pick a passphrase of at least 10 characters.');
       if (passphrase !== $('backup-pass2').value) throw new Error('The two passphrases are different.');
       const locked = await api('POST', '/api/admin/backup', { passphrase, calendarLinks: $('backup-links').checked });
-      const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(locked)], { type: 'application/json' })), download: `mhs-today-backup-${new Date().toISOString().slice(0, 10)}.locked.json` });
+      const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(locked)], { type: 'application/json' })), download: `mhs-today-backup-${new Intl.DateTimeFormat('en-CA').format(new Date())}.locked.json` });
       document.body.append(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -1133,7 +1210,7 @@
     $('shares-mode').value = r.mode;
     $('shares-count').textContent = r.links.length ? `${r.links.length} public link${r.links.length === 1 ? '' : 's'} right now.` : 'Nobody has a public link right now.';
     fill($('shares-list'), r.links.map((l) => h('div', { class: 'list-row' },
-      h('div', null, h('strong', null, l.owner), ` · ${l.title}`, h('div', { class: 'small muted' }, `${l.role === 'teacher' ? 'Teacher' : 'Student'} · made ${new Date(l.created).toLocaleDateString()} · ${l.expires ? `until ${new Date(l.expires).toLocaleDateString()}` : 'no end date'} · opened ${l.views} time${l.views === 1 ? '' : 's'}`)),
+      h('div', null, h('strong', null, l.owner), ` · ${l.title}`, h('div', { class: 'small muted' }, `${l.role === 'teacher' ? 'Teacher' : 'Student'} · made ${fmtDate(l.created)} · ${l.expires ? `until ${fmtDate(l.expires)}` : 'no end date'} · opened ${l.views} time${l.views === 1 ? '' : 's'}`)),
       h('button', { class: 'btn small danger', type: 'button', 'aria-label': `Turn off ${l.owner}'s link: ${l.title}`, onclick: (e) => busy(e.currentTarget, async () => { await api('DELETE', `/api/admin/shares/${l.id}`); toast('Link turned off'); await renderShares(); }) }, 'Turn off'))));
   }
   $('shares-mode').addEventListener('change', (e) => busy(null, async () => { await api('PUT', '/api/admin/shares', { mode: e.target.value }); toast('Saved'); await renderShares(); }));
